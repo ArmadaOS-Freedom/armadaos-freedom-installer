@@ -153,7 +153,7 @@ public partial class MainWindow
         }
         if (DiagnosticIncludeLargeBootBox is not null)
         {
-            DiagnosticIncludeLargeBootBox.IsChecked = false;
+            DiagnosticIncludeLargeBootBox.IsChecked = _diagnosticBootAvailable;
             DiagnosticIncludeLargeBootBox.IsEnabled = _diagnosticBootAvailable;
             DiagnosticIncludeLargeBootBox.Visibility = _diagnosticBootAvailable ? Visibility.Visible : Visibility.Collapsed;
         }

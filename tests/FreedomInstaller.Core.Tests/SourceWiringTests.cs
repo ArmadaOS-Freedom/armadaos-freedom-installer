@@ -83,6 +83,19 @@ public sealed class SourceWiringTests
     }
 
     [Fact]
+    public void Diagnostics_DefaultsAvailableBootAttachmentsToCheckedAndHonorsExportSelection()
+    {
+        string diagnostics = ReadEmbedded("FreedomInstaller.Tests.MainWindow.Diagnostics.cs");
+        string page = SliceMethod(diagnostics, "private void ShowDiagnosticPage(", "private void OnOpenDiagnosticIssues(");
+        Assert.Contains("DiagnosticIncludeAblBox.IsChecked = _diagnosticAblAvailable;", page, StringComparison.Ordinal);
+        Assert.Contains("DiagnosticIncludeLargeBootBox.IsChecked = _diagnosticBootAvailable;", page, StringComparison.Ordinal);
+
+        string confirm = SliceMethod(diagnostics, "private async void OnConfirmDiagnosticExport(", "private string BuildUiLogFallback(");
+        Assert.Contains("HasAblBootRole(bootFiles) && DiagnosticIncludeAblBox?.IsChecked == true", confirm, StringComparison.Ordinal);
+        Assert.Contains("HasBootRole(bootFiles) && DiagnosticIncludeLargeBootBox?.IsChecked == true", confirm, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void InternalInstallPreparationFailure_PassesPageMessageToBannerAndKeepsDiagnosticDetail()
     {
         string capacity = ReadEmbedded("FreedomInstaller.Tests.MainWindow.InternalInstall.Capacity.cs");
