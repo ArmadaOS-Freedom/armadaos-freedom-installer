@@ -47,6 +47,7 @@
        words. Mac.*.json only adds the few lines that name the Mac host instead of Windows. -->
   <ItemGroup>
     <Compile Include="..\FreedomInstaller.App\UiText.cs" Link="Shared\UiText.cs" />
+    <Compile Include="..\FreedomInstaller.App\UiText.GlobalRestore.cs" Link="Shared\UiText.GlobalRestore.cs" />
     <!-- The offline upgrade page's window-free state helpers, shared as files so both front ends gate the same
          buttons, list the same saved sessions and accept the same recovery bundles. -->
     <Compile Include="..\FreedomInstaller.App\OfflineUpdateConnectionUiState.cs" Link="Shared\OfflineUpdateConnectionUiState.cs" />

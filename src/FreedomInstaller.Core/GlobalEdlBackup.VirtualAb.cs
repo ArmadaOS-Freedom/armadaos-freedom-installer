@@ -1,7 +1,5 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
-using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -36,168 +34,13 @@ public static partial class GlobalEdlBackup
     }
 
     /// <summary>
-    /// Proves that Android's last virtual A/B update is fully merged before any large partition of the
-    /// capture is read. Only the single 512/4096-byte sector that holds misc's offset 32768 is fetched;
-    /// the raw one-sector probe is kept as evidence. This never writes, resets or enumerates userdata.
-    /// </summary>
-    internal static async Task CaptureRequireCompletedVirtualAbAsync(
-        EdlClient client,
-        IReadOnlyDictionary<int, GptTable> tables,
-        IReadOnlyList<EdlGeometry> geometries,
-        string workDirectory,
-        string logDirectory,
-        IProgress<GlobalEdlProgress>? progress,
-        CancellationToken token)
-    {
-        ArgumentNullException.ThrowIfNull(client);
-        ArgumentNullException.ThrowIfNull(tables);
-        ArgumentNullException.ThrowIfNull(geometries);
-        if (string.IsNullOrWhiteSpace(workDirectory))
-        {
-            throw new ArgumentException("A work directory is required.", nameof(workDirectory));
-        }
-
-        if (string.IsNullOrWhiteSpace(logDirectory))
-        {
-            throw new ArgumentException("A log directory is required.", nameof(logDirectory));
-        }
-
-        token.ThrowIfCancellationRequested();
-
-        if (geometries.Count < 1 || !tables.TryGetValue(0, out GptTable lun0) || lun0 is null)
-        {
-            throw GlobalVabUnconfirmed("the verified layout carries no LUN0 GPT table and geometry.");
-        }
-
-        EdlGeometry geometry = geometries[0];
-        if (geometry is null || geometry.Lun != 0)
-        {
-            throw GlobalVabUnconfirmed("the verified geometry does not start with LUN0.");
-        }
-
-        int sectorSize = geometry.SectorSize;
-        if (sectorSize != 512 && sectorSize != 4096)
-        {
-            throw GlobalVabUnconfirmed("LUN0 reports an unsupported sector size " + sectorSize + ".");
-        }
-
-        if (lun0.SectorSize != sectorSize)
-        {
-            throw GlobalVabUnconfirmed("the LUN0 GPT table and geometry disagree about the sector size.");
-        }
-
-        GptPartition? misc = null;
-        foreach (GptPartition partition in lun0.Partitions)
-        {
-            if (!string.Equals(partition.Name, GlobalVabPartitionName, StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            if (misc is not null)
-            {
-                throw GlobalVabUnconfirmed("LUN0 carries more than one misc partition.");
-            }
-
-            misc = partition;
-        }
-
-        if (misc is null)
-        {
-            throw GlobalVabUnconfirmed("LUN0 carries no misc partition.");
-        }
-
-        if (misc.SectorCount <= 0)
-        {
-            throw GlobalVabUnconfirmed("the LUN0 misc partition carries no sectors.");
-        }
-
-        long miscBytes = checked(misc.SectorCount * (long)sectorSize);
-        if (miscBytes < GlobalVabMinimumMiscBytes)
-        {
-            throw GlobalVabUnconfirmed(
-                "the LUN0 misc partition holds " + miscBytes + " bytes, at least " + GlobalVabMinimumMiscBytes + " are required.");
-        }
-
-        int withinSector = GlobalVabMessageOffset % sectorSize;
-        if (withinSector + GlobalVabMessageBytes > sectorSize)
-        {
-            throw GlobalVabUnconfirmed("the virtual A/B message does not fit inside one misc sector.");
-        }
-
-        long startSector = checked(misc.StartSector + (GlobalVabMessageOffset / sectorSize));
-        long endSector = checked(startSector + 1);
-        if (startSector < 0 || endSector > geometry.TotalSectors)
-        {
-            throw GlobalVabUnconfirmed("the virtual A/B message sector lies outside LUN0.");
-        }
-
-        string unique = Guid.NewGuid().ToString("N");
-        string probePath = Path.Combine(workDirectory, "vab-misc-" + unique + ".bin");
-        string logPrefix = CaptureLogPath(logDirectory, 0, "vab-misc-" + unique);
-
-        CaptureReport(progress, "verify-backup", GlobalVabPartitionName, 0, 0, GlobalVabMessageBytes);
-
-        EdlReadEvidence evidence = await client
-            .ReadAsync(0, startSector, 1, probePath, null, logPrefix, token)
-            .ConfigureAwait(false);
-
-        CaptureExpectRead(evidence, sectorSize, "LUN 0 misc virtual A/B probe");
-        string deviceSha = CaptureNormalizeSha(evidence.Sha256, "LUN 0 misc virtual A/B probe");
-
-        byte[] sectorBytes = new byte[sectorSize];
-        using (FileStream probe = new(
-                   probePath,
-                   FileMode.Open,
-                   FileAccess.Read,
-                   FileShare.Read,
-                   sectorSize,
-                   FileOptions.SequentialScan))
-        {
-            if (probe.Length != sectorSize)
-            {
-                throw GlobalVabUnconfirmed(
-                    "the misc probe file holds " + probe.Length + " bytes, expected " + sectorSize + ".");
-            }
-
-            int offset = 0;
-            while (offset < sectorBytes.Length)
-            {
-                token.ThrowIfCancellationRequested();
-                int read = probe.Read(sectorBytes, offset, sectorBytes.Length - offset);
-                if (read <= 0)
-                {
-                    throw GlobalVabUnconfirmed("the misc probe file ended before its sector was read.");
-                }
-
-                offset += read;
-            }
-
-            if (probe.ReadByte() != -1)
-            {
-                throw GlobalVabUnconfirmed("the misc probe file grew while it was verified.");
-            }
-        }
-
-        string actualSha = Sha256Text.Hex(sectorBytes).ToUpperInvariant();
-        if (!string.Equals(actualSha, deviceSha, StringComparison.OrdinalIgnoreCase))
-        {
-            throw GlobalVabUnconfirmed("the misc probe file digest does not match the device read.");
-        }
-
-        RequireGlobalVabCompleted(new ReadOnlySpan<byte>(sectorBytes, withinSector, GlobalVabMessageBytes));
-
-        CaptureReport(progress, "verify-backup", GlobalVabPartitionName, 0, GlobalVabMessageBytes, GlobalVabMessageBytes);
-    }
-
-    /// <summary>
-    /// Re-proves the same Completed virtual_ab_message from the archive's own misc region before the
+    /// Proves the Completed virtual_ab_message from the archive's own misc region before the
     /// partition verification loop can hand out a restore set. Only the first misc chunk is decompressed;
     /// the sink keeps the 64 message bytes and discards every other byte, so no 64 MiB buffer is held.
     /// Read-only: no temporary file is created inside the backup directory.
     /// </summary>
     internal static async Task RequireArchiveVirtualAbCompletedAsync(
-        string directory,
+        GlobalEdlArchiveSource source,
         GlobalEdlManifest manifest,
         CancellationToken token)
     {
@@ -239,7 +82,7 @@ public static partial class GlobalEdlBackup
         }
 
         using GlobalVabWindowSink sink = new();
-        await VerifyChunkAsync(ResolveChunkPath(directory, first.FileName), first, sink, token).ConfigureAwait(false);
+        await VerifyChunkAsync(source, first, sink, token).ConfigureAwait(false);
 
         if (!sink.IsWindowComplete)
         {

@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
@@ -26,9 +27,9 @@ public sealed class BackupDestinationSpaceException : InvalidOperationException
 }
 
 /// <summary>
-/// Original-layout global capture. Every region is read from the device with explicit, sector-aligned
-/// spans, compressed into sequential GZip chunks and proven by a full decompression/hash pass before the
-/// manifest advances. Nothing here writes to the device, resets the device or deletes anything outside the
+/// Selected global capture. Every region is read from the device with explicit, sector-aligned
+/// spans, compressed into GZip chunks, then verified by a full decompression/hash pass before the ZIP
+/// is published. Nothing here writes to the device, resets the device or deletes anything outside the
 /// work files this run created.
 /// </summary>
 public static partial class GlobalEdlBackup
@@ -47,19 +48,19 @@ public static partial class GlobalEdlBackup
     private static readonly uint[] CaptureCrc32Table = CaptureCreateCrc32Table();
 
     /// <summary>
-    /// Captures a complete original-layout backup of all six LUNs below <paramref name="chosenParent"/>,
-    /// publishing <c>manifest.json</c> only as <c>partial</c> until every chunk has been verified and the
-    /// backup has been reopened by <see cref="OpenAsync"/>.
+    /// Captures to a ZIP under <paramref name="chosenParent"/>. The final name is published only after verification.
     /// </summary>
     /// <param name="client">Connected client; it is only ever read from.</param>
-    /// <param name="chosenParent">Absolute, existing directory that will receive the new backup directory.</param>
+    /// <param name="chosenParent">Absolute, existing directory that will receive the backup ZIP.</param>
     /// <param name="progress">Optional progress sink; faults raised by it are ignored.</param>
     /// <param name="token">Cancellation token; cancellation keeps every file produced so far.</param>
+    /// <param name="selectPartitions">Select roles from the verified GPTs, or use the default Android selection.</param>
     public static async Task<GlobalEdlBackupSet> CreateAsync(
         EdlClient client,
         string chosenParent,
         IProgress<GlobalEdlProgress>? progress = null,
-        CancellationToken token = default)
+        CancellationToken token = default,
+        Func<IReadOnlyList<GlobalEdlPartitionChoice>, CancellationToken, Task<IReadOnlySet<string>>>? selectPartitions = null)
     {
         if (client is null)
         {
@@ -90,8 +91,15 @@ public static partial class GlobalEdlBackup
 
         string parent = CaptureResolveParent(chosenParent);
         string unique = Guid.NewGuid().ToString("N");
-        string directory = Path.Combine(parent, "global-backup-" + identity.BusSerialHex + "-" + unique);
-        Directory.CreateDirectory(directory);
+        string stamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+        string fileName = $"ArmadaOS-9008-Backup-{model}-{stamp}-{unique[..8]}.zip";
+        string directory = Path.Combine(parent, fileName + ".work");
+        // Reserve this run's name before writing any scratch files. Never adopt an abandoned work directory.
+        if (Directory.Exists(directory) || File.Exists(Path.Combine(parent, fileName)))
+            throw new IOException("The chosen backup filename is already in use.");
+        using GlobalEdlPackageWriter package = new(parent, fileName, directory);
+        var captureProgress = new CaptureProgress(progress, package);
+        progress = captureProgress;
 
         string workDirectory = Path.Combine(directory, "work");
         string logDirectory = Path.Combine(directory, "logs");
@@ -102,7 +110,8 @@ public static partial class GlobalEdlBackup
 
         GlobalEdlManifest manifest = new()
         {
-            SchemaVersion = 2,
+            SchemaVersion = 3,
+            CaptureIssues = new(),
             State = CaptureStatePartial,
             Identity = identity,
             CreatedUtc = DateTimeOffset.UtcNow,
@@ -119,19 +128,29 @@ public static partial class GlobalEdlBackup
             await WriteManifestAsync(directory, manifest, token).ConfigureAwait(false);
 
             // ---- stage 1: raw geometry of all six LUNs -------------------------------------------
-            EdlGeometry[] geometries = new EdlGeometry[CaptureLunCount];
+            var geometries = new EdlGeometry?[CaptureLunCount];
+            EdlGeometry? anchor = null;
 
             for (int lun = 0; lun < CaptureLunCount; lun++)
             {
                 token.ThrowIfCancellationRequested();
 
-                bool initialLoader = lun == 0 && !client.HasInitialSaharaProof;
+                bool initialLoader = !client.HasInitialSaharaProof;
                 string probeFile = Path.Combine(workDirectory, "probe-lun" + CaptureText(lun) + ".bin");
                 CaptureReport(progress, "probe", null, lun, 0, 0);
 
-                EdlProbeEvidence evidence = await client
-                    .ProbeRawGeometryAsync(lun, initialLoader, probeFile, token)
-                    .ConfigureAwait(false);
+                EdlProbeEvidence evidence;
+                try
+                {
+                    evidence = await client.ProbeRawGeometryAsync(lun, initialLoader, probeFile, token).ConfigureAwait(false);
+                }
+                catch (Exception error) when (EdlClient.IsTransferFailure(error))
+                {
+                    if (anchor is not null)
+                        await ConfirmCaptureEndpointAsync(client, anchor, workDirectory, token).ConfigureAwait(false);
+                    manifest.CaptureIssues!.Add(new("gpt-unavailable", lun, $"lun{lun}", null));
+                    continue;
+                }
 
                 if (evidence is null || evidence.Geometry is null)
                 {
@@ -159,6 +178,7 @@ public static partial class GlobalEdlBackup
                 }
 
                 geometries[lun] = geometry;
+                anchor ??= geometry;
 
                 string probeBusSerial = evidence.BusSerialHex;
                 if (string.IsNullOrEmpty(probeBusSerial)
@@ -169,140 +189,53 @@ public static partial class GlobalEdlBackup
                 }
             }
 
+            if (anchor is null)
+                throw new InvalidOperationException("No LUN could be read from the bound device.");
+
             // ---- stage 2: exact GPT metadata of all LUNs before any ordinary partition read -------
             Dictionary<int, GptTable> tables = new(CaptureLunCount);
-            Dictionary<int, long> primarySectors = new(CaptureLunCount);
-            Dictionary<int, long> backupSectors = new(CaptureLunCount);
-            Dictionary<int, string> primaryFiles = new(CaptureLunCount);
-            Dictionary<int, string> backupFiles = new(CaptureLunCount);
-
+            var copies = new Dictionary<(int Lun, bool Primary), CapturedGptCopy>();
             CaptureReport(progress, "read-gpt", null, null, 0, 0);
 
             for (int lun = 0; lun < CaptureLunCount; lun++)
             {
                 token.ThrowIfCancellationRequested();
-
-                EdlGeometry geometry = geometries[lun];
-                int sectorSize = geometry.SectorSize;
-                long totalSectors = geometry.TotalSectors;
-
-                string primaryHeaderFile = Path.Combine(workDirectory, "gpt-lun" + CaptureText(lun) + "-header-primary.bin");
-                string backupHeaderFile = Path.Combine(workDirectory, "gpt-lun" + CaptureText(lun) + "-header-backup.bin");
-
-                EdlReadEvidence primaryHeaderRead = await client
-                    .ReadAsync(lun, 0, 2, primaryHeaderFile, null, CaptureLogPath(logDirectory, lun, "header-primary"), token)
-                    .ConfigureAwait(false);
-                CaptureExpectRead(primaryHeaderRead, 2L * sectorSize, "LUN " + CaptureText(lun) + " primary header");
-
-                EdlReadEvidence backupHeaderRead = await client
-                    .ReadAsync(lun, totalSectors - 1, 1, backupHeaderFile, null, CaptureLogPath(logDirectory, lun, "header-backup"), token)
-                    .ConfigureAwait(false);
-                CaptureExpectRead(backupHeaderRead, sectorSize, "LUN " + CaptureText(lun) + " backup header");
-
-                byte[] primaryHeaderBytes = CaptureReadAllBytes(primaryHeaderFile, 2L * sectorSize);
-                byte[] backupHeaderBytes = CaptureReadAllBytes(backupHeaderFile, sectorSize);
-
-                CaptureGptHeader primaryHeader = CaptureDecodeHeader(
-                    new ReadOnlySpan<byte>(primaryHeaderBytes, sectorSize, sectorSize),
-                    sectorSize,
-                    primary: true,
-                    myLba: 1,
-                    altLba: totalSectors - 1,
-                    totalSectors: totalSectors);
-
-                CaptureGptHeader backupHeader = CaptureDecodeHeader(
-                    new ReadOnlySpan<byte>(backupHeaderBytes, 0, sectorSize),
-                    sectorSize,
-                    primary: false,
-                    myLba: totalSectors - 1,
-                    altLba: 1,
-                    totalSectors: totalSectors);
-
-                if (primaryHeader.FirstUsable != backupHeader.FirstUsable
-                    || primaryHeader.LastUsable != backupHeader.LastUsable
-                    || primaryHeader.DiskGuid != backupHeader.DiskGuid)
+                EdlGeometry? geometry = geometries[lun];
+                if (geometry is null) continue;
+                foreach (bool primary in new[] { true, false })
                 {
-                    throw new InvalidDataException("LUN " + CaptureText(lun) + ": primary and backup GPT headers disagree.");
+                    CapturedGptCopy? copy = null;
+                    try
+                    {
+                        copy = await CaptureGptCopyAsync(client, geometry, primary,
+                            workDirectory, logDirectory, token).ConfigureAwait(false);
+                        copies[(lun, primary)] = copy;
+                    }
+                    catch (Exception error) when (EdlClient.IsTransferFailure(error))
+                    {
+                        // The GPT header read failed. The independent endpoint check below must succeed.
+                    }
+                    if (copy is null || copy.ReadFailed)
+                        await ConfirmCaptureEndpointAsync(client, anchor, workDirectory, token).ConfigureAwait(false);
                 }
-
-                long primaryCount = checked(primaryHeader.EntryLba + primaryHeader.ArraySectors);
-                long primaryBytes = checked(primaryCount * sectorSize);
-                if (primaryBytes > CaptureMaxGptFragmentBytes)
-                {
-                    throw new InvalidDataException(
-                        "LUN " + CaptureText(lun) + ": primary GPT fragment of " + CaptureText(primaryBytes) + " bytes exceeds the 16 MiB bound.");
-                }
-
-                long backupCount = totalSectors - backupHeader.EntryLba;
-                long backupBytes = checked(backupCount * sectorSize);
-                if (backupBytes > CaptureMaxGptFragmentBytes)
-                {
-                    throw new InvalidDataException(
-                        "LUN " + CaptureText(lun) + ": backup GPT fragment of " + CaptureText(backupBytes) + " bytes exceeds the 16 MiB bound.");
-                }
-
-                string primaryFile = Path.Combine(workDirectory, "gpt-lun" + CaptureText(lun) + "-primary.bin");
-                string backupFile = Path.Combine(workDirectory, "gpt-lun" + CaptureText(lun) + "-backup.bin");
-
-                EdlReadEvidence primaryRead = await client
-                    .ReadAsync(lun, 0, primaryCount, primaryFile, null, CaptureLogPath(logDirectory, lun, "gpt-primary"), token)
-                    .ConfigureAwait(false);
-                CaptureExpectRead(primaryRead, primaryBytes, "LUN " + CaptureText(lun) + " primary GPT fragment");
-
-                EdlReadEvidence backupRead = await client
-                    .ReadAsync(lun, backupHeader.EntryLba, backupCount, backupFile, null, CaptureLogPath(logDirectory, lun, "gpt-backup"), token)
-                    .ConfigureAwait(false);
-                CaptureExpectRead(backupRead, backupBytes, "LUN " + CaptureText(lun) + " backup GPT fragment");
-
-                byte[] primaryFragment = CaptureReadAllBytes(primaryFile, primaryBytes);
-                byte[] backupFragment = CaptureReadAllBytes(backupFile, backupBytes);
-
-                GptTable table;
-                try
-                {
-                    table = OriginalGptImporter.Parse(
-                        primaryFragment,
-                        backupFragment,
-                        sectorSize,
-                        checked(totalSectors * (long)sectorSize));
-                }
-                catch (Exception ex) when (ex is InvalidDataException or ArgumentException or FormatException)
-                {
-                    throw new InvalidDataException("LUN " + CaptureText(lun) + ": original GPT import failed: " + ex.Message, ex);
-                }
-
-                if (table is null)
-                {
-                    throw new InvalidDataException("LUN " + CaptureText(lun) + ": original GPT import returned no table.");
-                }
-
-                if (string.IsNullOrWhiteSpace(table.DiskGuid))
-                {
-                    throw new InvalidDataException("LUN " + CaptureText(lun) + ": original GPT table has no disk GUID.");
-                }
-
-                tables[lun] = table;
-                primarySectors[lun] = primaryCount;
-                backupSectors[lun] = backupCount;
-                primaryFiles[lun] = primaryFile;
-                backupFiles[lun] = backupFile;
+                copies.TryGetValue((lun, true), out var front);
+                copies.TryGetValue((lun, false), out var back);
+                GptTable? table = DecodeCaptureTable(front?.Bytes, back?.Bytes, geometry.SectorSize,
+                    checked(geometry.TotalSectors * geometry.SectorSize), out bool pair, out var disputed, out _);
+                if (table is not null) tables.Add(lun, table);
+                if (!pair)
+                    manifest.CaptureIssues!.Add(new("gpt-unavailable", lun, $"lun{lun}", null));
+                foreach (var part in disputed)
+                    manifest.CaptureIssues!.Add(new("gpt-conflict", lun, $"lun{lun}_part{part.Number}", part.Name));
             }
 
-            // Rejects any Linux/ARMADA layout, requires userdata to end at LastUsable with no partition after it,
-            // and requires the mandatory system roles (super included).
-            ValidateInitialLayout(tables, model);
-
-            // The misc probe proves the last Android update is fully merged (virtual A/B Completed) before
-            // any manifest region is planned or any large partition is read. COW snapshots can depend on
-            // userdata, which this backup deliberately excludes, so an unconfirmed update is not a backup.
-            await CaptureRequireCompletedVirtualAbAsync(
-                client,
-                tables,
-                geometries,
-                workDirectory,
-                logDirectory,
-                progress,
-                token).ConfigureAwait(false);
+            var choices = CaptureChoices(tables);
+            IReadOnlySet<string> selected = selectPartitions is null
+                ? choices.Where(choice => choice.SelectedByDefault).Select(choice => choice.Role).ToHashSet(StringComparer.Ordinal)
+                : await selectPartitions(choices, token).ConfigureAwait(false);
+            if (selected is null || selected.Except(choices.Select(choice => choice.Role), StringComparer.Ordinal).Any())
+                throw new ArgumentException("The selection contains a partition not present in the verified GPTs.", nameof(selectPartitions));
+            token.ThrowIfCancellationRequested();
 
             // ---- stage 3: manifest regions and the raw plan --------------------------------------
             List<string?> gptSources = new();
@@ -310,30 +243,25 @@ public static partial class GlobalEdlBackup
 
             for (int lun = 0; lun < CaptureLunCount; lun++)
             {
-                EdlGeometry geometry = geometries[lun];
-                GptTable table = tables[lun];
-
+                EdlGeometry? geometry = geometries[lun];
+                if (geometry is null || (!copies.ContainsKey((lun, true)) && !copies.ContainsKey((lun, false))))
+                    continue;
+                tables.TryGetValue(lun, out var table);
                 manifest.Luns.Add(new GlobalEdlLun
                 {
-                    Lun = lun,
-                    SectorSize = geometry.SectorSize,
-                    TotalSectors = geometry.TotalSectors,
-                    DiskGuid = table.DiskGuid
+                    Lun = lun, SectorSize = geometry.SectorSize, TotalSectors = geometry.TotalSectors,
+                    DiskGuid = table?.DiskGuid ?? string.Empty,
                 });
-
-                GlobalEdlRegion primaryRegion = CaptureCreateGptRegion(
-                    lun, CaptureRoleGptPrimary, 0, primarySectors[lun], geometry.SectorSize);
-                manifest.Regions.Add(primaryRegion);
-                gptSources.Add(primaryFiles[lun]);
-                plannedRaw = checked(plannedRaw + checked(primaryRegion.SectorCount * geometry.SectorSize));
-
-                long backupStart = geometry.TotalSectors - backupSectors[lun];
-                GlobalEdlRegion backupRegion = CaptureCreateGptRegion(
-                    lun, CaptureRoleGptBackup, backupStart, backupSectors[lun], geometry.SectorSize);
-                manifest.Regions.Add(backupRegion);
-                gptSources.Add(backupFiles[lun]);
-                plannedRaw = checked(plannedRaw + checked(backupRegion.SectorCount * geometry.SectorSize));
-
+                foreach (bool primary in new[] { true, false })
+                {
+                    if (!copies.TryGetValue((lun, primary), out var copy)) continue;
+                    var region = CaptureCreateGptRegion(lun, primary ? CaptureRoleGptPrimary : CaptureRoleGptBackup,
+                        primary ? 0 : geometry.TotalSectors - copy.Sectors, copy.Sectors, geometry.SectorSize);
+                    manifest.Regions.Add(region);
+                    gptSources.Add(copy.File);
+                    plannedRaw = checked(plannedRaw + region.SectorCount * geometry.SectorSize);
+                }
+                if (table is null) continue;
                 foreach (GptPartition partition in table.Partitions)
                 {
                     token.ThrowIfCancellationRequested();
@@ -343,6 +271,13 @@ public static partial class GlobalEdlBackup
                     {
                         // Excluded payloads (userdata, rawdump, metadata, any case) are never read or backed up on
                         // any LUN; only the GPT entry is kept so the layout is still fully captured.
+                        continue;
+                    }
+
+                    string role = $"lun{lun}_part{partition.Number}";
+                    if (!selected.Contains(role))
+                    {
+                        manifest.CaptureIssues!.Add(new("not-selected", lun, role, name));
                         continue;
                     }
 
@@ -361,7 +296,7 @@ public static partial class GlobalEdlBackup
                         SectorCount = partition.SectorCount,
                         SectorSize = geometry.SectorSize,
                         PartitionNumber = partition.Number,
-                        PartitionName = name.Length == 0 ? null : name,
+                        PartitionName = name,
                         PartUuid = partition.PartUuid,
                         Chunks = new List<GlobalEdlChunk>()
                     };
@@ -373,9 +308,11 @@ public static partial class GlobalEdlBackup
             }
 
             manifest.RawBytes = plannedRaw;
+            captureProgress.EstimatedRawBytes = plannedRaw;
+            captureProgress.AvailableBytes = CaptureEnsureSpace(directory, Math.Min(ChunkBytes, plannedRaw));
             CaptureReport(progress, "read-gpt", null, null, 0, plannedRaw);
-
-            CaptureEnsureSpace(directory, plannedRaw);
+            // Keep geometry and selected roles available if power is lost just after the first block is stored.
+            await WriteManifestAsync(directory, manifest, token).ConfigureAwait(false);
 
             // ---- stage 4: capture every region in manifest order ---------------------------------
             long regionBaseRaw = 0;
@@ -386,29 +323,56 @@ public static partial class GlobalEdlBackup
                 GlobalEdlRegion region = manifest.Regions[index];
                 long regionRaw = checked(region.SectorCount * region.SectorSize);
 
-                await CaptureRegionAsync(
-                    client,
-                    directory,
-                    workDirectory,
-                    logDirectory,
-                    region,
-                    gptSources[index],
-                    index,
-                    manifest,
-                    plannedRaw,
-                    regionBaseRaw,
-                    progress,
-                    token).ConfigureAwait(false);
-
+                try
+                {
+                    await CaptureRegionAsync(
+                        package,
+                        client,
+                        directory,
+                        workDirectory,
+                        logDirectory,
+                        region,
+                        gptSources[index],
+                        index,
+                        manifest,
+                        plannedRaw,
+                        regionBaseRaw,
+                        captureProgress,
+                        token).ConfigureAwait(false);
+                }
+                catch (Exception error) when (region.Kind == CaptureKindPartition && EdlClient.IsTransferFailure(error))
+                {
+                    await ConfirmCaptureEndpointAsync(client, anchor, workDirectory, token).ConfigureAwait(false);
+                    manifest.CaptureIssues!.Add(new("read-failed", region.Lun, region.Role, region.PartitionName));
+                }
                 regionBaseRaw = checked(regionBaseRaw + regionRaw);
             }
 
             // ---- stage 5: publish and reopen -----------------------------------------------------
+            manifest.Regions.RemoveAll(region => region.Chunks.Count == 0);
+            manifest.RawBytes = manifest.Regions.Sum(region => region.Chunks.Sum(chunk => chunk.RawBytes));
             manifest.State = CaptureStateComplete;
             await WriteManifestAsync(directory, manifest, token).ConfigureAwait(false);
 
-            GlobalEdlBackupSet set = await OpenAsync(directory, progress, token).ConfigureAwait(false);
-            completed = true;
+            await package.CompleteAsync(directory, token).ConfigureAwait(false);
+            GlobalEdlBackupSet set = await OpenPackageForPublicationAsync(
+                package.PartialPath, package.FinalPath, progress, token).ConfigureAwait(false);
+            try
+            {
+                token.ThrowIfCancellationRequested();
+                File.Move(package.PartialPath, package.FinalPath, overwrite: false);
+                completed = true;
+            }
+            catch
+            {
+                set.Dispose();
+                throw;
+            }
+
+            // This run's uniquely named scratch contains no user files or recovery data needed by the final ZIP.
+            try { Directory.Delete(directory, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
 
             CaptureReport(progress, "completed", null, null, manifest.RawBytes, manifest.RawBytes);
             return set;
@@ -451,6 +415,7 @@ public static partial class GlobalEdlBackup
     }
 
     private static async Task CaptureRegionAsync(
+        GlobalEdlPackageWriter package,
         EdlClient client,
         string directory,
         string workDirectory,
@@ -461,7 +426,7 @@ public static partial class GlobalEdlBackup
         GlobalEdlManifest manifest,
         long plannedRaw,
         long regionBaseRaw,
-        IProgress<GlobalEdlProgress>? progress,
+        CaptureProgress progress,
         CancellationToken token)
     {
         int sectorSize = region.SectorSize;
@@ -481,6 +446,8 @@ public static partial class GlobalEdlBackup
             long sectors = Math.Min(chunkSectors, region.SectorCount - offsetSectors);
             long offsetBytes = checked(offsetSectors * sectorSize);
             long rawBytes = checked(sectors * sectorSize);
+            progress.AvailableBytes = CaptureEnsureSpace(directory, rawBytes);
+            progress.BeginChunk(checked(regionBaseRaw + offsetBytes), rawBytes);
 
             string rawPath = Path.Combine(
                 workDirectory,
@@ -498,16 +465,26 @@ public static partial class GlobalEdlBackup
                     checked(regionBaseRaw + offsetBytes),
                     plannedRaw);
 
-                EdlReadEvidence evidence = await client
-                    .ReadAsync(
-                        region.Lun,
-                        checked(region.StartSector + offsetSectors),
-                        sectors,
-                        rawPath,
-                        adapter,
-                        CaptureLogPath(logDirectory, region.Lun, "r" + CaptureText(regionIndex) + "-c" + CaptureText(chunkIndex)),
-                        token)
-                    .ConfigureAwait(false);
+                EdlReadEvidence evidence;
+                try
+                {
+                    evidence = await client
+                        .ReadAsync(
+                            region.Lun,
+                            checked(region.StartSector + offsetSectors),
+                            sectors,
+                            rawPath,
+                            adapter,
+                            CaptureLogPath(logDirectory, region.Lun, "r" + CaptureText(regionIndex) + "-c" + CaptureText(chunkIndex)),
+                            token)
+                        .ConfigureAwait(false);
+                }
+                catch
+                {
+                    // A failed device read may leave part of a large chunk. Its bytes were never committed.
+                    File.Delete(rawPath);
+                    throw;
+                }
 
                 CaptureExpectRead(evidence, rawBytes, "LUN " + CaptureText(region.Lun) + " " + region.Role + " chunk " + CaptureText(chunkIndex));
                 rawSha = CaptureNormalizeSha(evidence.Sha256, "device read");
@@ -517,6 +494,8 @@ public static partial class GlobalEdlBackup
                 rawSha = await CaptureSliceAsync(gptSourcePath, offsetBytes, rawBytes, rawPath, token).ConfigureAwait(false);
             }
 
+            progress.ChunkRead(rawBytes);
+
             string baseName = "lun"
                 + CaptureText(region.Lun) + "-"
                 + CaptureSanitize(region.Role) + "-r"
@@ -524,7 +503,7 @@ public static partial class GlobalEdlBackup
                 + CaptureText(chunkIndex) + ".gz";
 
             string partPath = Path.Combine(directory, baseName + ".part");
-            string finalPath = Path.Combine(directory, baseName);
+
 
             long compressedLength;
             string compressedSha;
@@ -587,18 +566,19 @@ public static partial class GlobalEdlBackup
 
             CaptureReport(progress, "verify-compression", region.Role, region.Lun, chunkStart, plannedRaw);
 
-            await VerifyChunkAsync(partPath, chunk, null, token).ConfigureAwait(false);
+            // The exhaustive verification pass reads the finished ZIP, including every raw digest.
+            // Append only this compressed chunk and checkpoint it before removing its two scratch files.
+            await package.AppendChunkAsync(partPath, chunk, token).ConfigureAwait(false);
 
             CaptureReport(progress, "verify-compression", region.Role, region.Lun, chunkDone, plannedRaw);
 
-            File.Move(partPath, finalPath);
+            File.Delete(partPath);
 
             region.Chunks.Add(chunk);
             manifest.CompressedBytes = checked(manifest.CompressedBytes + compressedLength);
             await WriteManifestAsync(directory, manifest, token).ConfigureAwait(false);
 
-            // The chunk is compressed, verified and durable in the manifest; the raw work copy is owned by this run
-            // and must go, otherwise a failed run keeps growing by a chunk-sized 64 MiB each time.
+            // The ZIP data and receipt are durable; no previous raw chunk is needed for the next read.
             File.Delete(rawPath);
         }
     }
@@ -921,50 +901,80 @@ public static partial class GlobalEdlBackup
         return full;
     }
 
-    private static void CaptureEnsureSpace(string directory, long plannedRaw)
+    /// <summary>Whether the selected volume is known to limit individual ZIP files to less than 4 GiB.</summary>
+    public static bool HasFat32PackageLimit(string directory)
+    {
+        try
+        {
+            string? root = Path.GetPathRoot(directory);
+            return !string.IsNullOrEmpty(root) &&
+                string.Equals(new DriveInfo(root).DriveFormat, "FAT32", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
+            or NotSupportedException or System.Security.SecurityException)
+        {
+            return false;
+        }
+    }
+
+    private static long? CaptureEnsureSpace(string directory, long nextRawBytes)
     {
         long required;
         try
         {
-            required = checked(plannedRaw + (3 * ChunkBytes) + CaptureSpaceMarginBytes);
+            // Raw staging, a possibly incompressible gzip chunk, and the ZIP append coexist briefly.
+            required = checked(3 * nextRawBytes + CaptureSpaceMarginBytes);
         }
         catch (OverflowException)
         {
             required = long.MaxValue;
         }
 
-        string? root = Path.GetPathRoot(directory);
-        if (string.IsNullOrEmpty(root) || !Path.IsPathFullyQualified(root))
-        {
-            return;
-        }
-
-        long? available = null;
-        try
-        {
-            DriveInfo drive = new(root);
-            if (drive.IsReady)
-            {
-                available = drive.AvailableFreeSpace;
-            }
-        }
-        catch (Exception ex) when (ex is IOException
-            or UnauthorizedAccessException
-            or ArgumentException
-            or NotSupportedException
-            or System.Security.SecurityException)
-        {
-            // Network shares and unusual roots do not expose a trustworthy DriveInfo; the space is simply unknown.
-            available = null;
-        }
+        long? available = GetDestinationFreeBytes(directory);
 
         if (available.HasValue && available.Value < required)
         {
             throw new BackupDestinationSpaceException(
                 available.Value,
                 required,
-                "Not enough free space on " + root + ": " + CaptureText(available.Value)
+                "Not enough free space on " + directory + ": " + CaptureText(available.Value)
                 + " bytes available, at least " + CaptureText(required) + " bytes are required for this capture.");
+        }
+        return available;
+    }
+
+    public static long? GetDestinationFreeBytes(string directory) =>
+        InternalInstallPackageSnapshot.TryGetAvailableFreeBytes(directory);
+
+    private sealed class CaptureProgress(IProgress<GlobalEdlProgress>? observer, GlobalEdlPackageWriter package)
+        : IProgress<GlobalEdlProgress>
+    {
+        private long _previouslyRead;
+        private long _chunkRead;
+        private long _chunkSize;
+        private long _planOffset;
+
+        public long EstimatedRawBytes { get; set; }
+        public long? AvailableBytes { get; set; }
+
+        public void BeginChunk(long planOffset, long size)
+        {
+            _previouslyRead += _chunkRead;
+            _chunkRead = 0;
+            _chunkSize = size;
+            _planOffset = planOffset;
+        }
+
+        public void ChunkRead(long bytes) => _chunkRead = Math.Clamp(bytes, _chunkRead, _chunkSize);
+
+        public void Report(GlobalEdlProgress value)
+        {
+            if (value.Stage == "read-partition")
+                ChunkRead(value.CompletedBytes - _planOffset);
+            observer?.Report(value with
+            {
+                Capture = new(EstimatedRawBytes, _previouslyRead + _chunkRead, package.StoredBytes, AvailableBytes),
+            });
         }
     }
 

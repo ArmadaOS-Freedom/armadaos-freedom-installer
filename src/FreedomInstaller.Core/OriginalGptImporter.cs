@@ -285,6 +285,33 @@ public static class OriginalGptImporter
             ComputeSourceFingerprint(primaryFragment, backupFragment, sectorSize, diskBytes));
     }
 
+    /// <summary>Decode one independently authenticated GPT copy for read-only recovery capture.</summary>
+    internal static GptTable ParseCaptureCopy(byte[] fragment, bool primary, int sectorSize, long diskBytes)
+    {
+        if (sectorSize is not (512 or 4096) || diskBytes < 4L * sectorSize || diskBytes % sectorSize != 0)
+            throw new InvalidDataException("Invalid GPT copy geometry.");
+        RequireFragment(fragment, nameof(fragment), sectorSize, diskBytes);
+        long sectors = diskBytes / sectorSize;
+        long origin = primary ? 0 : sectors - fragment.Length / sectorSize;
+        var header = ReadHeader(fragment, primary ? sectorSize : fragment.Length - sectorSize,
+            sectorSize, sectors, primary ? 1 : sectors - 1, primary ? sectors - 1 : 1);
+        long arraySectors = (header.EntryArrayBytes + sectorSize - 1) / sectorSize;
+        if (primary ? header.EntryArrayLba < 2 || header.EntryArrayLba + arraySectors > header.FirstUsableSector
+                    : header.EntryArrayLba <= header.LastUsableSector || header.EntryArrayLba + arraySectors > sectors - 1)
+            throw new InvalidDataException("GPT copy entry array overlaps the usable range.");
+        if (primary ? fragment.Length / sectorSize != header.EntryArrayLba + arraySectors
+                    : origin != header.EntryArrayLba)
+            throw new InvalidDataException("GPT copy length disagrees with the entry array.");
+        int offset = LocateEntryArray(header.EntryArrayLba, origin, fragment.Length, sectorSize, header.EntryArrayBytes);
+        var entries = fragment.AsSpan(offset, header.EntryArrayBytes);
+        if (Crc32(entries) != header.EntryArrayCrc)
+            throw new InvalidDataException("GPT copy entry array checksum mismatch.");
+        return new GptTable(null, sectorSize, diskBytes, FormatGuid(header.DiskGuid),
+            header.FirstUsableSector, header.LastUsableSector,
+            DecodeEntries(entries, header.EntryCount, header.FirstUsableSector, header.LastUsableSector),
+            Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(fragment)));
+    }
+
     private static void RequireFragment(byte[] fragment, string parameterName, int sectorSize, long diskBytes)
     {
         if (fragment.Length <= 0 || fragment.Length % sectorSize != 0)

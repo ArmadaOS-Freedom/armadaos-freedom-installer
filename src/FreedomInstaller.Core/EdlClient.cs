@@ -117,7 +117,7 @@ public sealed record EdlResetEvidence(bool CommandAccepted, ProcessResult Comman
 /// serial in the returned command logs is checked instead.
 /// </para>
 /// </summary>
-public sealed class EdlClient
+public sealed partial class EdlClient
 {
     private const string EdlVid = "VID_05C6";
     private const string EdlPid = "PID_9008";
@@ -1443,10 +1443,18 @@ public sealed class EdlClient
     {
         if (result.ExitCode != 0)
         {
-            throw new InvalidOperationException(
+            throw TransferFailure(
                 $"The EDL command exited with code {result.ExitCode}: {Describe(lines)}");
         }
     }
+
+    // Preserve the exception contract while letting read-only capture distinguish transport
+    // failures from failures of the per-command identity and protocol checks.
+    private static InvalidOperationException TransferFailure(string message) =>
+        new(message) { Data = { [nameof(TransferFailure)] = true } };
+
+    internal static bool IsTransferFailure(Exception error) =>
+        error is TimeoutException || error is InvalidOperationException && error.Data.Contains(nameof(TransferFailure));
 
     private static void ThrowIfHardError(string[] lines)
     {
@@ -1457,7 +1465,7 @@ public sealed class EdlClient
                 line.IndexOf("[ERR]", StringComparison.Ordinal) >= 0 ||
                 NakRegex.IsMatch(line))
             {
-                throw new InvalidOperationException("The EDL tool reported a hard error: " + line.Trim());
+                throw TransferFailure("The EDL tool reported a hard error: " + line.Trim());
             }
         }
     }

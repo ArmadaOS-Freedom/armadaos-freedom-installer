@@ -15,11 +15,13 @@ ROOT = Path(__file__).resolve().parents[2]
 WPF_XAML = ROOT / "src" / "FreedomInstaller.App" / "MainWindow.xaml"
 WPF_CODE = [
     ROOT / "src" / "FreedomInstaller.App" / "MainWindow.GlobalRecovery.cs",
+    ROOT / "src" / "FreedomInstaller.App" / "MainWindow.GlobalBackupSelection.cs",
     ROOT / "src" / "FreedomInstaller.App" / "MainWindow.GlobalRecovery.Execution.cs",
 ]
 MAC_XAML = ROOT / "src" / "FreedomInstaller.Mac" / "MainWindow.axaml"
 MAC_CODE = [
     ROOT / "src" / "FreedomInstaller.Mac" / "MainWindow.GlobalRecovery.cs",
+    ROOT / "src" / "FreedomInstaller.Mac" / "MainWindow.GlobalBackupSelection.cs",
     # The close warning lives in the Mac window's single close handler.
     ROOT / "src" / "FreedomInstaller.Mac" / "MainWindow.axaml.cs",
 ]
@@ -111,6 +113,16 @@ class MacGlobalRecoveryParityTests(unittest.TestCase):
         mac = _code_messages(MAC_CODE)
         self.assertLessEqual(wpf, mac)
         self.assertEqual(set(), {key for key in mac - wpf if not key.startswith("Dynamic.Global.Dialog.")})
+
+    def test_mac_file_and_legacy_pickers_leave_device_io_to_verification(self):
+        code = MAC_CODE[0].read_text(encoding="utf-8")
+        handler = code.split("private async void OnGlobalBrowseRestore(", 1)[1].split(
+            "private async Task<string?> PickExistingDirectoryAsync", 1)[0]
+        self.assertRegex(handler, r"ReferenceEquals\(sender, GlobalBrowseLegacyButton\).*?\s*\{\s*chosen = await PickExistingDirectoryAsync")
+        self.assertIn("StorageProvider.OpenFilePickerAsync", handler)
+        self.assertIn('T("Dynamic.Global.Dialog.BackupFilter")', handler)
+        self.assertLess(handler.index("if (chosen is null)"), handler.index("_globalRestoreSource = chosen"))
+        self.assertNotRegex(handler, r"PrepareAsync|ExecuteAsync|EdlClient")
 
     def test_wpf_back_control_sits_in_common_sidebar(self):
         main = WPF_XAML.read_text(encoding="utf-8")

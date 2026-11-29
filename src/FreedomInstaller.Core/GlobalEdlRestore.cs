@@ -176,7 +176,8 @@ public sealed class GlobalEdlRestorePlan : IDisposable
         long androidBytes,
         long writeBytes,
         int regionCount,
-        string fingerprint)
+        string fingerprint,
+        (string Slot, int BootLun) bootTarget)
     {
         ConfirmationId = confirmationId;
         EvidenceDirectory = evidenceDirectory;
@@ -199,7 +200,13 @@ public sealed class GlobalEdlRestorePlan : IDisposable
         WriteBytes = writeBytes;
         RegionCount = regionCount;
         Fingerprint = fingerprint;
+        TargetSlot = bootTarget.Slot;
+        TargetBootLun = bootTarget.BootLun;
     }
+
+    public string TargetSlot { get; }
+
+    public int TargetBootLun { get; }
 
     /// <summary>Stable SHA-256 of the canonical confirmation body; the value a caller must echo to execute.</summary>
     public string ConfirmationId { get; }
@@ -285,7 +292,16 @@ public sealed record GlobalEdlRestoreResult(
     bool AnyWriteStarted,
     IReadOnlyList<string> VerifiedRegions,
     string? Error,
-    string EvidenceDirectory);
+    string EvidenceDirectory)
+{
+    /// <summary>True only when the loader reported the actual UFS boot unit after selection (or it already matched).</summary>
+    public bool BootLunReadbackVerified { get; init; }
+
+    public string? FailedStage { get; init; }
+
+    /// <summary>Null if a new BCB write was attempted but not verified by readback.</summary>
+    public bool? InitializationQueued { get; init; }
+}
 
 /// <summary>
 /// Disaster restore of an original-layout global backup onto the same tablet: the six LUN GPTs and every
@@ -304,7 +320,6 @@ public static class GlobalEdlRestore
     private const int BcbCommandBytes = 32;
     private const int BcbRecoveryOffset = 64;
     private const int BcbRecoveryBytes = 768;
-    private const int MaxManifestSnapshotBytes = 16 * 1024 * 1024;
     private const int CopyBufferBytes = 81920;
     private const string BcbRole = "bcb";
     private const string MiscName = "misc";
@@ -339,6 +354,7 @@ public static class GlobalEdlRestore
         string parent = RequireRestoreParent(chosenParent);
 
         backup.ThrowIfDisposed();
+        backup.RequireAndroidRestoreEligible();
 
         // The saved identity and the identity the client is actually bound to must name the same tablet.
         GlobalEdlIdentity saved = backup.Manifest.Identity;
@@ -385,7 +401,7 @@ public static class GlobalEdlRestore
 
         GlobalEdlBackup.Report(progress, "verify-backup", null, null, 0, manifest.RawBytes);
 
-        (byte[] bcbUnit, string bcbOverlayPath, string bcbOverlaySha256) = await PrepareBcbAsync(
+        var (bcbUnit, bcbOverlayPath, bcbOverlaySha256, bootTarget) = await PrepareBcbAsync(
                 backup, misc, evidenceDirectory, workDirectory, progress, token)
             .ConfigureAwait(false);
 
@@ -397,7 +413,7 @@ public static class GlobalEdlRestore
 
         string fingerprint = ComputeFingerprint(backup.ManifestSha256, saved, luns);
         string confirmationId = ComputeConfirmationId(
-            backup.ManifestSha256, saved, luns, regions, bcbOverlaySha256);
+            backup.ManifestSha256, saved, luns, regions, bcbOverlaySha256, bootTarget);
 
         long writeBytes = checked(manifest.RawBytes + bcbUnit.Length);
 
@@ -413,6 +429,8 @@ public static class GlobalEdlRestore
             HardwareId = saved.HardwareId,
             BusSerialHex = saved.BusSerialHex,
             ClearData = true,
+            TargetSlot = bootTarget.Slot,
+            TargetBootLun = bootTarget.BootLun,
             AndroidBytes = androidBytes,
             WriteBytes = writeBytes,
             RegionCount = checked(regions.Count + 1),
@@ -473,7 +491,8 @@ public static class GlobalEdlRestore
             androidBytes,
             writeBytes,
             checked(regions.Count + 1),
-            fingerprint);
+            fingerprint,
+            bootTarget);
     }
 
     /// <summary>
@@ -511,6 +530,8 @@ public static class GlobalEdlRestore
         {
             State = "running",
             ConfirmationId = plan.ConfirmationId,
+            TargetSlot = plan.TargetSlot,
+            TargetBootLun = plan.TargetBootLun,
             Stage = "probe",
             AnyWriteStarted = false,
             InitializationQueued = false,
@@ -621,15 +642,31 @@ public static class GlobalEdlRestore
                 DeleteRetained(primaryReadbacks);
             }
 
-            // The whole original misc partition has to be verified before the BCB patch is layered on it.
+            // The staged misc partition has neutral command/recovery fields until UFS selection succeeds.
             if (!session.Verified.Contains(plan.MiscRegion.Role, StringComparer.Ordinal))
             {
                 throw new InvalidOperationException(
-                    "The original misc partition was not verified, so the BCB patch is not written.");
+                    "The staged misc partition was not verified, so the BCB patch is not written.");
             }
 
             token.ThrowIfCancellationRequested();
 
+            session.Stage = "select-boot-lun";
+            session.Role = null;
+            session.Lun = plan.TargetBootLun;
+            session.Journal.Stage = session.Stage;
+            session.Journal.Role = null;
+            session.Journal.Lun = plan.TargetBootLun;
+            SaveJournal(plan.JournalPath, session.Journal);
+            GlobalEdlBackup.Report(progress, session.Stage, null, plan.TargetBootLun, 0, 1);
+            EdlBootLunEvidence bootUnit = await plan.Client
+                .SelectBootLunAsync(plan.TargetBootLun, token).ConfigureAwait(false);
+            session.Journal.BootLunSettingSent = bootUnit.SettingSent;
+            session.Journal.BootLunReadbackVerified = bootUnit.ReadbackVerified;
+            session.Journal.BootLunConfirmed = true;
+            SaveJournal(plan.JournalPath, session.Journal);
+            GlobalEdlBackup.Report(progress, bootUnit.ReadbackVerified ? "boot-lun-verified" : "boot-lun-accepted",
+                null, plan.TargetBootLun, 1, 1);
             await WriteAndVerifyBcbAsync(session, token).ConfigureAwait(false);
 
             session.Journal.State = "complete";
@@ -649,7 +686,11 @@ public static class GlobalEdlRestore
                 session.AnyWriteStarted,
                 session.Verified.ToArray(),
                 null,
-                plan.EvidenceDirectory);
+                plan.EvidenceDirectory)
+            {
+                BootLunReadbackVerified = bootUnit.ReadbackVerified,
+                InitializationQueued = true,
+            };
         }
         catch (Exception exception)
         {
@@ -658,7 +699,6 @@ public static class GlobalEdlRestore
             session.Journal.Role = session.Role;
             session.Journal.Lun = session.Lun;
             session.Journal.AnyWriteStarted = session.AnyWriteStarted;
-            session.Journal.InitializationQueued = false;
             session.Journal.Error = exception.Message;
             session.Journal.UpdatedUtc = DateTimeOffset.UtcNow;
 
@@ -682,7 +722,12 @@ public static class GlobalEdlRestore
                 session.AnyWriteStarted,
                 session.Verified.ToArray(),
                 message,
-                plan.EvidenceDirectory);
+                plan.EvidenceDirectory)
+            {
+                FailedStage = session.Stage,
+                BootLunReadbackVerified = session.Journal.BootLunReadbackVerified,
+                InitializationQueued = session.Journal.InitializationQueued,
+            };
         }
     }
 
@@ -905,7 +950,7 @@ public static class GlobalEdlRestore
         return expectations;
     }
 
-    private static async Task<(byte[] Unit, string Path, string Sha256)> PrepareBcbAsync(
+    private static async Task<(byte[] Unit, string Path, string Sha256, (string Slot, int BootLun) Target)> PrepareBcbAsync(
         GlobalEdlBackupSet backup,
         GlobalEdlRestoreRegion misc,
         string evidenceDirectory,
@@ -946,7 +991,7 @@ public static class GlobalEdlRestore
         {
             await GlobalEdlBackup
                 .VerifyChunkAsync(
-                    ResolveChunkPath(backup.DirectoryPath, first.FileName),
+                    backup.Source,
                     first.ToManifestChunk(),
                     raw,
                     token)
@@ -960,13 +1005,25 @@ public static class GlobalEdlRestore
                 "The decompressed misc chunk does not carry its declared length.");
         }
 
-        byte[] prefix = ReadPrefix(chunkPath, unitBytes);
+        // A 512-byte-sector BCB write stops at byte 2048, immediately before boot_control.
+        // Read the control block for both sector sizes without extending the BCB write footprint.
+        byte[] prefix = ReadPrefix(chunkPath, Math.Max(unitBytes, 2048 + 32));
         File.Delete(chunkPath);
+        (string Slot, int BootLun) bootTarget;
+        try
+        {
+            bootTarget = CurrentBootSlot.ResolveGlobalRestoreTarget(backup.Identity.Model, backup.Tables, prefix.AsSpan(2048, 32).ToArray());
+        }
+        catch (InvalidDataException exception)
+        {
+            GlobalEdlRestoreProblem.UnknownSlot.Mark(exception);
+            throw;
+        }
+        Array.Resize(ref prefix, unitBytes);
 
         // Only the pending command block and the recovery region are reset; every other prefix byte,
         // including boot_control at 2048 for a 4096-byte sector, is preserved exactly.
-        Array.Clear(prefix, 0, BcbCommandBytes);
-        Array.Clear(prefix, BcbRecoveryOffset, BcbRecoveryBytes);
+        ClearPendingBcbRequest(prefix);
 
         byte[] unit = InternalInstallBackend.BuildInstallBcbWriteUnit(prefix, sectorSize);
 
@@ -995,7 +1052,7 @@ public static class GlobalEdlRestore
         string sha = ComputeFileSha256(overlayPath);
         GlobalEdlBackup.Report(progress, "prepare-restore", misc.Role, 0, unitBytes, unitBytes);
 
-        return (unit, overlayPath, sha);
+        return (unit, overlayPath, sha, bootTarget);
     }
 
     private static int CheckedWriteUnitBytes(int sectorSize)
@@ -1036,13 +1093,7 @@ public static class GlobalEdlRestore
         string snapshotPath,
         CancellationToken token)
     {
-        FileInfo info = new(backup.ManifestPath);
-        if (!info.Exists || info.Length > MaxManifestSnapshotBytes)
-        {
-            throw new InvalidDataException("The verified manifest is missing or unexpectedly large.");
-        }
-
-        byte[] bytes = File.ReadAllBytes(backup.ManifestPath);
+        byte[] bytes = backup.ManifestBytes.ToArray();
         string sha = Sha256Text.Hex(bytes).ToUpperInvariant();
 
         if (!string.Equals(sha, backup.ManifestSha256, StringComparison.OrdinalIgnoreCase))
@@ -1091,10 +1142,12 @@ public static class GlobalEdlRestore
         GlobalEdlIdentity identity,
         IReadOnlyList<GlobalEdlRestoreLunGeometry> luns,
         IReadOnlyList<GlobalEdlRestoreRegion> regions,
-        string bcbOverlaySha256)
+        string bcbOverlaySha256,
+        (string Slot, int BootLun) bootTarget)
     {
         var body = new StringBuilder();
-        body.Append("global-edl-restore-v1\n");
+        body.Append("global-edl-restore-v2\n");
+        body.Append("bootSlot=").Append(bootTarget.Slot).Append(";bootLun=").Append(Invariant(bootTarget.BootLun)).Append('\n');
         body.Append("manifest=").Append(manifestSha256.ToUpperInvariant()).Append('\n');
         AppendIdentity(body, identity);
 
@@ -1291,6 +1344,20 @@ public static class GlobalEdlRestore
         return found ?? throw new InvalidDataException($"LUN{lun} carries no {kind} region.");
     }
 
+    private static bool ClearPendingBcbRequest(byte[] prefix)
+    {
+        Span<byte> command = prefix.AsSpan(0, BcbCommandBytes);
+        Span<byte> recovery = prefix.AsSpan(BcbRecoveryOffset, BcbRecoveryBytes);
+        if (command.IndexOfAnyExcept((byte)0) < 0 && recovery.IndexOfAnyExcept((byte)0) < 0)
+        {
+            return false;
+        }
+
+        command.Clear();
+        recovery.Clear();
+        return true;
+    }
+
     private static async Task WriteAndVerifyRegionAsync(
         RestoreSession session,
         GlobalEdlRestoreRegion region,
@@ -1343,7 +1410,7 @@ public static class GlobalEdlRestore
             {
                 await GlobalEdlBackup
                     .VerifyChunkAsync(
-                        ResolveChunkPath(plan.Backup.DirectoryPath, chunk.FileName),
+                        plan.Backup.Source,
                         chunk.ToManifestChunk(),
                         raw,
                         token)
@@ -1359,11 +1426,28 @@ public static class GlobalEdlRestore
                     $"Chunk '{chunk.FileName}' produced {rawLength} bytes, expected {chunk.RawBytes}.");
             }
 
-            string rawSha = ComputeFileSha256(rawPath);
-            if (!string.Equals(rawSha, chunk.RawSha256, StringComparison.OrdinalIgnoreCase))
+            string archivedSha = ComputeFileSha256(rawPath);
+            if (!string.Equals(archivedSha, chunk.RawSha256, StringComparison.OrdinalIgnoreCase))
             {
                 throw new InvalidDataException(
                     $"Chunk '{chunk.FileName}' does not reproduce its declared raw digest.");
+            }
+
+            string writeSha = archivedSha;
+            if (region.Role == plan.MiscRegion.Role && chunk.OffsetBytes == 0)
+            {
+                // A captured BCB may already request a wipe. Restore unrelated misc bytes now and
+                // issue only this restore's prepared request, after all readbacks and boot selection.
+                byte[] prefix = ReadPrefix(rawPath, BcbRecoveryOffset + BcbRecoveryBytes);
+                if (ClearPendingBcbRequest(prefix))
+                {
+                    using (FileStream raw = new(rawPath, FileMode.Open, FileAccess.Write, FileShare.None))
+                    {
+                        raw.Write(prefix);
+                        raw.Flush(flushToDisk: true);
+                    }
+                    writeSha = ComputeFileSha256(rawPath);
+                }
             }
 
             long startSector = checked(region.StartSector + (chunk.OffsetBytes / region.SectorSize));
@@ -1381,7 +1465,8 @@ public static class GlobalEdlRestore
                 ChunkFile = chunk.FileName,
                 OffsetBytes = chunk.OffsetBytes,
                 RawBytes = chunk.RawBytes,
-                RawSha256 = rawSha,
+                ArchivedRawSha256 = archivedSha,
+                RawSha256 = writeSha,
                 Phase = "intent",
             };
 
@@ -1400,13 +1485,13 @@ public static class GlobalEdlRestore
                 .WriteAsync(
                     region.Lun,
                     startSector,
-                    new VerifiedEdlFile(rawPath, chunk.RawBytes, rawSha),
+                    new VerifiedEdlFile(rawPath, chunk.RawBytes, writeSha),
                     new TransferObserver(plan.LogsDirectory, writeStage, region.Role, region.Lun, chunkBase, stageTotal, session.Progress),
                     BuildLogPrefix(plan.LogsDirectory, region.Role + suffix + "-write"),
                     token)
                 .ConfigureAwait(false);
 
-            RequireWriteEvidence(writeEvidence, region, startSector, sectorCount, chunk.RawBytes, rawSha);
+            RequireWriteEvidence(writeEvidence, region, startSector, sectorCount, chunk.RawBytes, writeSha);
 
             entry.Phase = "acknowledged";
             session.Journal.UpdatedUtc = DateTimeOffset.UtcNow;
@@ -1433,10 +1518,10 @@ public static class GlobalEdlRestore
                 startSector,
                 sectorCount,
                 chunk.RawBytes,
-                rawSha);
+                writeSha);
 
             string reopened = ComputeFileSha256(readbackPath);
-            if (!string.Equals(reopened, rawSha, StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(reopened, writeSha, StringComparison.OrdinalIgnoreCase))
             {
                 throw new InvalidDataException(
                     $"The readback of '{region.Role}' does not hash to the written bytes.");
@@ -1527,6 +1612,8 @@ public static class GlobalEdlRestore
 
         session.Journal.Entries.Add(entry);
         session.Journal.AnyWriteStarted = true;
+        // Once intent is durable a crash or lost reply leaves the on-device result unknown.
+        session.Journal.InitializationQueued = null;
         session.Journal.Stage = "initialize-android";
         session.Journal.Role = BcbRole;
         session.Journal.Lun = 0;
@@ -1587,6 +1674,7 @@ public static class GlobalEdlRestore
 
         entry.Phase = "verified";
         entry.ReadbackSha256 = reopened;
+        session.Journal.InitializationQueued = true;
         session.Journal.UpdatedUtc = DateTimeOffset.UtcNow;
         SaveJournal(plan.JournalPath, session.Journal);
 
@@ -1804,23 +1892,7 @@ public static class GlobalEdlRestore
         return Path.Combine(logsDirectory, name);
     }
 
-    private static string ResolveChunkPath(string directory, string fileName)
-    {
-        string full = Path.Combine(directory, fileName);
-        FileInfo info = new(full);
 
-        if (!info.Exists)
-        {
-            throw new InvalidDataException($"The backup chunk '{fileName}' is missing.");
-        }
-
-        if ((info.Attributes & FileAttributes.ReparsePoint) != 0)
-        {
-            throw new InvalidDataException($"The backup chunk '{fileName}' is a reparse point.");
-        }
-
-        return full;
-    }
 
     private static string ComputeFileSha256(string path)
     {
@@ -1962,7 +2034,17 @@ public static class GlobalEdlRestore
 
         public bool AnyWriteStarted { get; set; }
 
-        public bool InitializationQueued { get; set; }
+        public string TargetSlot { get; set; } = string.Empty;
+
+        public int TargetBootLun { get; set; }
+
+        public bool BootLunConfirmed { get; set; }
+
+        public bool BootLunSettingSent { get; set; }
+
+        public bool BootLunReadbackVerified { get; set; }
+
+        public bool? InitializationQueued { get; set; }
 
         public string? Error { get; set; }
 
@@ -1993,6 +2075,8 @@ public static class GlobalEdlRestore
 
         public string RawSha256 { get; set; } = string.Empty;
 
+        public string? ArchivedRawSha256 { get; set; }
+
         public string Phase { get; set; } = "intent";
 
         public string? ReadbackSha256 { get; set; }
@@ -2015,6 +2099,10 @@ public static class GlobalEdlRestore
         public string BusSerialHex { get; set; } = string.Empty;
 
         public bool ClearData { get; set; } = true;
+
+        public string TargetSlot { get; set; } = string.Empty;
+
+        public int TargetBootLun { get; set; }
 
         public long AndroidBytes { get; set; }
 

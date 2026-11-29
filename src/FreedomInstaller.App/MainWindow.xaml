@@ -3657,6 +3657,11 @@
                                         Style="{StaticResource SecondaryButton}"
                                         Margin="8,0,0,0" />
                             </Grid>
+                            <TextBlock x:Name="GlobalOutputSpaceText" Style="{StaticResource BodyText}"
+                                       TextWrapping="Wrap" Margin="0,6,0,0" />
+                            <CheckBox x:Name="GlobalCustomSelection"
+                                      Content="{DynamicResource Static.Global.Choice.Custom}"
+                                      Style="{StaticResource RiskCheckBox}" Margin="0,12,0,0" />
                         </StackPanel>
                     </Border>
 
@@ -3683,11 +3688,42 @@
                                         Style="{StaticResource PrimaryButton}"
                                         Margin="0,0,8,8" />
                             </WrapPanel>
+                            <StackPanel x:Name="GlobalChoicePanel" Visibility="Collapsed" Margin="0,8">
+                                <TextBlock Text="{DynamicResource Static.Global.Choice.Instructions}"
+                                           Style="{StaticResource BodyText}" TextWrapping="Wrap" />
+                                <ScrollViewer MaxHeight="280" VerticalScrollBarVisibility="Auto" Margin="0,8">
+                                    <StackPanel x:Name="GlobalChoiceList" />
+                                </ScrollViewer>
+                                <TextBlock x:Name="GlobalChoiceSummary" Style="{StaticResource BodyText}" />
+                                <WrapPanel Margin="0,8">
+                                    <Button x:Name="GlobalChoiceContinue" Content="{DynamicResource Static.Global.Choice.Accept}"
+                                            Click="OnGlobalAcceptChoices" Style="{StaticResource PrimaryButton}" Margin="0,0,8,4" />
+                                    <Button Content="{DynamicResource Static.Global.Choice.Clear}" Click="OnGlobalClearChoices"
+                                            Style="{StaticResource SecondaryButton}" Margin="0,0,8,4" />
+                                    <Button Content="{DynamicResource Static.Global.Choice.Cancel}" Click="OnGlobalCancelChoices"
+                                            Style="{StaticResource SecondaryButton}" Margin="0,0,0,4" />
+                                </WrapPanel>
+                            </StackPanel>
+                            <TextBlock x:Name="GlobalCaptureSizeText" Style="{StaticResource BodyText}"
+                                       TextWrapping="Wrap" Margin="0,6,0,0" Visibility="Collapsed" />
                             <TextBlock x:Name="GlobalBackupSummaryText"
                                        Text="{DynamicResource Dynamic.Global.NoBackup}"
                                        FontSize="12"
                                        Foreground="{DynamicResource MutedBrush}"
                                        TextWrapping="Wrap" />
+                            <StackPanel x:Name="GlobalCaptureDetails" Visibility="Collapsed" Margin="0,6,0,0">
+                                <TextBlock x:Name="GlobalEligibilityText" Style="{StaticResource BodyText}" TextWrapping="Wrap" />
+                                <StackPanel x:Name="GlobalReasons" />
+                                <Expander Header="{DynamicResource Static.Global.Choice.Saved}" Margin="0,6">
+                                    <ScrollViewer MaxHeight="200"><TextBlock x:Name="GlobalSavedPartitionText" Style="{StaticResource BodyText}" /></ScrollViewer>
+                                </Expander>
+                                <Expander x:Name="GlobalSkippedPartitions" Header="{DynamicResource Static.Global.Choice.Skipped}">
+                                    <ScrollViewer MaxHeight="200"><TextBlock x:Name="GlobalSkippedPartitionText" Style="{StaticResource BodyText}" /></ScrollViewer>
+                                </Expander>
+                                <Expander x:Name="GlobalFailedPartitions" Header="{DynamicResource Static.Global.Choice.Missing}" IsExpanded="True">
+                                    <ScrollViewer MaxHeight="200"><TextBlock x:Name="GlobalFailedPartitionText" Style="{StaticResource BodyText}" /></ScrollViewer>
+                                </Expander>
+                            </StackPanel>
                         </StackPanel>
                     </Border>
 
@@ -3718,12 +3754,17 @@
                                              TextWrapping="NoWrap" />
                                     <Button x:Name="GlobalBrowseRestoreButton"
                                             Grid.Column="1"
-                                            Content="{DynamicResource Static.Global.Browse}"
+                                            Content="{DynamicResource Static.Global.PickPackage}"
                                             Click="OnGlobalBrowseRestore"
                                             Style="{StaticResource SecondaryButton}"
                                             Margin="8,0,0,0" />
                                 </Grid>
                                 <WrapPanel Margin="0,10,0,0">
+                                    <Button x:Name="GlobalBrowseLegacyButton"
+                                            Content="{DynamicResource Static.Global.OpenLegacy}"
+                                            Click="OnGlobalBrowseRestore"
+                                            Style="{StaticResource SecondaryButton}"
+                                            Margin="0,0,8,8" />
                                     <Button x:Name="GlobalPrepareRestoreButton"
                                             Content="{DynamicResource Static.Global.PrepareRestore}"
                                             Click="OnGlobalPrepareRestoreAction"
@@ -3737,6 +3778,12 @@
                                        Foreground="{DynamicResource MutedBrush}"
                                        TextWrapping="Wrap"
                                        Margin="0,0,0,8" />
+                            <Expander x:Name="GlobalPartialDetails"
+                                      Header="{DynamicResource Static.Global.VerifiedPartialChunks}"
+                                      Visibility="Collapsed"
+                                      Margin="0,0,0,8">
+                                <ListBox x:Name="GlobalPartialChunks" MaxHeight="160" />
+                            </Expander>
                             <StackPanel x:Name="GlobalRestoreConfirmation">
                                 <CheckBox x:Name="GlobalRestoreConfirmCheck"
                                           Style="{StaticResource RiskCheckBox}"

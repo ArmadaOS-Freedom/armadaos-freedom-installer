@@ -15,7 +15,15 @@ public sealed record GlobalEdlProgress(
     string? Role,
     int? Lun,
     long CompletedBytes,
-    long TotalBytes);
+    long TotalBytes)
+{
+    public GlobalEdlCaptureStatistics? Capture { get; init; }
+}
+
+public enum GlobalEdlGptSource { MatchingPair, PrimaryOnly, BackupOnly, AgreedEntries, Unavailable }
+
+public sealed record GlobalEdlCaptureStatistics(long EstimatedRawBytes, long ReadBytes, long PackageBytes,
+    long? AvailableBytes);
 
 /// <summary>
 /// The manifest (schema 1 or 2) of one original-layout global backup. Every value is read back from
@@ -47,6 +55,10 @@ internal sealed class GlobalEdlManifest
 
     [JsonRequired]
     public List<GlobalEdlLun> Luns { get; set; } = new();
+
+    // Recorded only in the new capture format. Old directory manifests have no such field.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<GlobalEdlCaptureIssue>? CaptureIssues { get; set; }
 
     [JsonRequired]
     public List<GlobalEdlRegion> Regions { get; set; } = new();
@@ -139,22 +151,24 @@ internal sealed class GlobalEdlChunk
 /// </summary>
 public sealed class GlobalEdlBackupSet : IDisposable
 {
-    private readonly ReadOnlyCollection<FileStream> _leases;
+    internal GlobalEdlArchiveSource Source { get; }
+    internal ReadOnlyMemory<byte> ManifestBytes { get; }
     private bool _disposed;
 
     internal GlobalEdlBackupSet(
-        string directoryPath,
-        string manifestPath,
+        GlobalEdlArchiveSource source,
         string manifestSha256,
         GlobalEdlManifest manifest,
         IReadOnlyDictionary<int, GptTable> tables,
         long rawBytes,
         long compressedBytes,
         int partitionCount,
-        IReadOnlyList<FileStream> leases)
+        byte[] manifestBytes)
     {
-        DirectoryPath = directoryPath;
-        ManifestPath = manifestPath;
+        Source = source;
+        DirectoryPath = source.SourcePath;
+        ManifestPath = source.IsZip ? source.SourcePath : Path.Combine(source.SourcePath, "manifest.json");
+        ManifestBytes = manifestBytes;
         ManifestSha256 = manifestSha256;
         Identity = manifest.Identity;
         RawBytes = rawBytes;
@@ -163,17 +177,33 @@ public sealed class GlobalEdlBackupSet : IDisposable
         Manifest = manifest;
         Tables = new ReadOnlyDictionary<int, GptTable>(
             new Dictionary<int, GptTable>(tables));
-        _leases = new ReadOnlyCollection<FileStream>(new List<FileStream>(leases));
     }
 
-    /// <summary>Absolute directory that holds the manifest, its sidecar and every chunk file.</summary>
+    /// <summary>Absolute ZIP path or legacy directory containing the backup.</summary>
     public string DirectoryPath { get; }
 
-    /// <summary>Absolute path of the verified <c>manifest.json</c>.</summary>
+    /// <summary>Absolute path of the backup ZIP or the legacy directory manifest.</summary>
     public string ManifestPath { get; }
 
     /// <summary>Uppercase SHA-256 of the exact <c>manifest.json</c> bytes that were verified.</summary>
     public string ManifestSha256 { get; }
+
+    public IReadOnlyList<string> RestoreLimitations { get; internal set; } = Array.Empty<string>();
+
+    /// <summary>Source validated when reopening the package, including LUNs with no usable partition table.</summary>
+    public IReadOnlyDictionary<int, GlobalEdlGptSource> GptSources { get; internal set; } =
+        new ReadOnlyDictionary<int, GlobalEdlGptSource>(new Dictionary<int, GlobalEdlGptSource>());
+
+    public IReadOnlyList<GlobalEdlCaptureIssue> CaptureIssues =>
+        Manifest.CaptureIssues?.AsReadOnly() ?? (IReadOnlyList<GlobalEdlCaptureIssue>)Array.Empty<GlobalEdlCaptureIssue>();
+
+    public bool CanRestoreAndroid => RestoreLimitations.Count == 0;
+
+    internal void RequireAndroidRestoreEligible()
+    {
+        if (!CanRestoreAndroid)
+            throw new InvalidOperationException("global-restore-ineligible: " + string.Join(", ", RestoreLimitations));
+    }
 
     /// <summary>Identity recorded by the backup that produced this set.</summary>
     public GlobalEdlIdentity Identity { get; }
@@ -211,9 +241,6 @@ public sealed class GlobalEdlBackupSet : IDisposable
 
         _disposed = true;
 
-        foreach (FileStream lease in _leases)
-        {
-            lease.Dispose();
-        }
+        Source.Dispose();
     }
 }

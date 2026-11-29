@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Security.Cryptography;
@@ -92,7 +93,7 @@ public static class CurrentBootSlot
                 + "' is not an accepted Qualcomm model; the GPT active slot cannot be authorized.");
         }
 
-        int lun = FindBootLun(backup);
+        int lun = FindBootLun(backup.Tables);
         string lunText = lun.ToString(CultureInfo.InvariantCulture);
 
         if (!backup.Geometries.TryGetValue(lun, out EdlGeometry? geometry) || geometry is null
@@ -203,40 +204,62 @@ public static class CurrentBootSlot
         return Sha256Hex(System.Text.Encoding.ASCII.GetBytes(material));
     }
 
-    private static int FindBootLun(InternalBackupSet backup)
+    internal static (string Slot, int BootLun) ResolveGlobalRestoreTarget(
+        string model, IReadOnlyDictionary<int, GptTable> tables, byte[] miscControl)
     {
-        int bootA = -1;
-        int bootB = -1;
-        foreach (var pair in backup.Tables)
+        if (model is not ("TB322FC" or "TB323FU"))
+            throw GlobalEdlRestoreProblem.BootMapping.Error("boot-slot-control-invalid: no verified UFS boot unit mapping for " + model);
+
+        GptTable table = tables[FindBootLun(tables)];
+        GptPartition a = FindSingle(table, "boot_a");
+        GptPartition b = FindSingle(table, "boot_b");
+        // AOSP-only archives may leave both Qualcomm slot records unused. Contradictory or
+        // partially populated Qualcomm records must never be treated as absent.
+        const ulong slotFlags = (PriorityMask << 48) | ActiveBit | (RetriesMask << 51) | SuccessfulBit | UnbootableBit;
+        string? gpt = ((a.Attributes | b.Attributes) & slotFlags) == 0 ? null : ResolveActiveSlot(table);
+        string? misc = IsAllZero(miscControl) ? null : BootSlotControl.DecodeControlBlock(miscControl).Slot;
+        if (gpt is not null && misc is not null && gpt != misc)
+            throw GlobalEdlRestoreProblem.SlotConflict.Error("boot-slot-control-invalid: the verified GPT and misc select different boot slots.");
+
+        string slot = gpt ?? misc ?? throw new InvalidDataException(
+            "boot-slot-control-invalid: the archive does not identify an active Android boot slot.");
+        // On the supported Y700 G4/G5 profiles Boot LU A is physical LUN1, Boot LU B is
+        // physical LUN2. Validate both archived XBL locations before authorizing this mapping.
+        int bootLuA = FindPartitionLun(tables, "xbl_a");
+        int bootLuB = FindPartitionLun(tables, "xbl_b");
+        if (bootLuA != 1 || bootLuB != 2)
+            throw GlobalEdlRestoreProblem.BootMapping.Error("boot-slot-control-invalid: unexpected UFS placement for the archived XBL pair.");
+
+        return (slot, slot == "a" ? bootLuA : bootLuB);
+    }
+
+    private static int FindBootLun(IReadOnlyDictionary<int, GptTable> tables)
+    {
+        int bootA = FindPartitionLun(tables, "boot_a");
+        if (bootA != FindPartitionLun(tables, "boot_b"))
+            throw new InvalidDataException(
+                "boot-slot-control-invalid: boot_a and boot_b were captured on different LUNs, so the active slot is ambiguous.");
+
+        return bootA;
+    }
+
+    private static int FindPartitionLun(IReadOnlyDictionary<int, GptTable> tables, string name)
+    {
+        int result = -1;
+        foreach (var pair in tables)
         {
             foreach (GptPartition partition in pair.Value.Partitions)
             {
-                if (string.Equals(partition.Name, "boot_a", StringComparison.Ordinal))
-                {
-                    if (bootA >= 0) throw Ambiguous("boot_a");
-                    bootA = pair.Key;
-                }
-                else if (string.Equals(partition.Name, "boot_b", StringComparison.Ordinal))
-                {
-                    if (bootB >= 0) throw Ambiguous("boot_b");
-                    bootB = pair.Key;
-                }
+                if (partition.Name != name) continue;
+                if (result >= 0) throw Ambiguous(name);
+                result = pair.Key;
             }
         }
 
-        if (bootA < 0 || bootB < 0)
-        {
-            throw new InvalidDataException(
-                "boot-slot-control-invalid: the captured GPT tables do not contain exactly one boot_a and one boot_b.");
-        }
+        if (result < 0)
+            throw new InvalidDataException("boot-slot-control-invalid: missing partition '" + name + "' in the verified GPT.");
 
-        if (bootA != bootB)
-        {
-            throw new InvalidDataException(
-                "boot-slot-control-invalid: boot_a and boot_b were captured on different LUNs, so the active slot is ambiguous.");
-        }
-
-        return bootA;
+        return result;
     }
 
     private static InvalidDataException Ambiguous(string name) => new(
