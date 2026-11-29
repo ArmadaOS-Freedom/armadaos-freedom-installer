@@ -12,6 +12,10 @@
 
 恢复区由安装器使用目标平板本机备份生成，不由通用镜像携带其他设备的备份。固定长度为 2147483648 字节。新备份及新建恢复镜像均排除 userdata、rawdump、metadata 的分区内容，分区表中的布局信息仍保留。复用旧电脑备份时会校验原文件并保留原始清单，但不将其中的 metadata 内容放进新恢复镜像；电脑上的原备份不被改写。
 
+机身首装从本机 GPT 选择 TrustZone 固件及其配套分区，同时保存已有的 `persist`、`cdt`、`modemst1/2`、`fsg`、`fsc`。如果有 `ddr` 和 `fs_bkup`，也将其纳入板内归档。旧备份按原有清单验证，复用已有板内恢复区时不会补写。硬件密钥和 RPMB 不属于 GPT 分区。
+
+已核对 Y700 四代（TB322FC）、Y700 五代（TB323FU）和小新 Pad Pro GT（TB710FU）。三款样本均有 `ddr`、`storsec`、`tzsc`，以及 `tz`、`hyp`、`keymaster`、`uefisecapp`、`spuservice` 的 A/B 两槽。五代样本另有 `fs_bkup`，以及 `tme_fw`、`tme_config`、`tme_seq_patch`、`tz_ac_config`、`tz_qti_config`、`hyp_ac_config` 的 A/B 两槽。安装时按本机 GPT 确定实际读取范围。
+
 | 区域 | 内容 |
 | --- | --- |
 | 前 64 KiB | JSON 头、布局和压缩载荷校验信息 |

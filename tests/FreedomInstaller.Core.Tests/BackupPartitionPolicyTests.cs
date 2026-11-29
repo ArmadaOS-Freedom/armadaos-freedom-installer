@@ -87,6 +87,21 @@ public sealed class BackupPartitionPolicyTests
         return (bool)(method.Invoke(null, new object?[] { role }) ?? false);
     }
 
+    [Theory]
+    [InlineData("TB322FC")]
+    [InlineData("TB323FU")]
+    [InlineData("TB710FU")]
+    public void ArchivedRoleSetsAcceptBothLegacyAndTeeCaptures(string model)
+    {
+        var baseline = ForModel(model);
+        var legacy = RoleLuns(baseline).Keys.ToArray();
+        var selected = ForCapturedRoles(baseline, legacy.Concat(new[] { "tz_a", "tz_b" }));
+        Assert.Equal(4, RoleLuns(selected)["tz_a"]);
+        Assert.Equal(4, RoleLuns(selected)["tz_b"]);
+        Assert.Equal(legacy.Length + 2, TotalFileCount(selected));
+        Assert.Equal(legacy.Length, TotalFileCount(ForCapturedRoles(selected, legacy)));
+    }
+
     [Fact]
     public void ForModel_G4_Baseline_Has_51_Files()
     {

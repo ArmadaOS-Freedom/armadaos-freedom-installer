@@ -933,12 +933,14 @@ internal sealed class IB001SyntheticDevice
         bool gen5 = false,
         bool includeEfisp = false,
         int efispLun = 4,
-        bool archiveLayout = false)
+        bool archiveLayout = false,
+        string[]? lun0Roles = null,
+        params (int Lun, string Name)[] additionalPartitions)
     {
         IB001SyntheticDevice device = new();
         device._archiveLayout = archiveLayout;
 
-        List<string> lun0 = Without(Lun0Roles, omitRole, moveRole);
+        List<string> lun0 = Without(lun0Roles ?? Lun0Roles, omitRole, moveRole);
         List<string> lun1 = Without(Lun1Roles, omitRole, moveRole);
         List<string> lun2 = Without(Lun2Roles, omitRole, moveRole);
         List<string> lun3 = Without(Lun3Roles, omitRole, moveRole);
@@ -955,6 +957,9 @@ internal sealed class IB001SyntheticDevice
             5 => lun5,
             _ => throw new ArgumentOutOfRangeException(nameof(lun)),
         };
+
+        foreach (var partition in additionalPartitions)
+            HostForLun(partition.Lun).Add(partition.Name);
 
         if (moveRole is not null)
         {
