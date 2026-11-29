@@ -315,8 +315,13 @@ public sealed partial class GlobalEdlBackupRestoreTests :
             });
         }
 
+        string renamed = Path.Combine(caseDir, "original-backup.zip.work");
+        Directory.Move(dir, renamed);
+        dir = renamed;
+        manifestPath = Path.Combine(dir, "manifest.json");
         manifest["schemaVersion"] = 1;
         SaveManifest(dir, manifestPath, manifest);
+        Assert.Null(await GlobalEdlBackup.TryInspectPartialAsync(dir + Path.DirectorySeparatorChar));
         Assert.Equal(1, ReadManifest(manifestPath)["schemaVersion"]!.GetValue<int>());
         using (GlobalEdlBackupSet legacyOpened = await GlobalEdlBackup.OpenAsync(dir))
         {

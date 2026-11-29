@@ -593,7 +593,7 @@ public static class OriginalGptImporter
 
     private static string FormatGuid(Guid value) => value.ToString("D").ToUpperInvariant();
 
-    private static string ComputeSourceFingerprint(
+    internal static string ComputeSourceFingerprint(
         byte[] primaryFragment, byte[] backupFragment, int sectorSize, long diskBytes)
     {
         // The fixed prefix frames the hash: sector size, disk length and both fragment lengths are length

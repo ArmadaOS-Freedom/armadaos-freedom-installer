@@ -47,10 +47,11 @@ public static partial class GlobalEdlBackup
     public static async Task<GlobalEdlInterruptedBackup?> TryInspectPartialAsync(string path, CancellationToken token = default)
     {
         token.ThrowIfCancellationRequested();
-        if (path.EndsWith(".zip.partial", StringComparison.OrdinalIgnoreCase) ||
-            Directory.Exists(path) && path.EndsWith(".zip.work", StringComparison.OrdinalIgnoreCase))
-            return await InspectInterruptedAsync(path, token).ConfigureAwait(false);
-        if (!Directory.Exists(path)) return null;
+        path = ResolveInterruptedSource(path);
+        if (!Directory.Exists(path))
+            return path.EndsWith(".zip.partial", StringComparison.OrdinalIgnoreCase)
+                ? await InspectInterruptedAsync(path, token).ConfigureAwait(false)
+                : null;
         using var source = new GlobalEdlArchiveSource(path);
         source.Pin(ManifestFileName);
         var bytes = await source.ReadSmallAsync(ManifestFileName, MaxManifestBytes, token).ConfigureAwait(false);
@@ -62,17 +63,9 @@ public static partial class GlobalEdlBackup
     /// <summary>Verify committed blocks in a .zip.partial and its adjacent .zip.work, or a schema-1/2 partial directory.</summary>
     public static async Task<GlobalEdlInterruptedBackup> InspectInterruptedAsync(string path, CancellationToken token = default)
     {
-        if (!Path.IsPathFullyQualified(path))
-            throw new ArgumentException("An absolute backup path is required.", nameof(path));
-        path = Path.GetFullPath(path);
+        path = ResolveInterruptedSource(path);
         var locations = new Dictionary<string, GlobalEdlInterruptedBackup.Location>(StringComparer.OrdinalIgnoreCase);
-        if (Directory.Exists(path))
-        {
-            RequireDirectory(path);
-            if (path.EndsWith(".zip.work", StringComparison.OrdinalIgnoreCase))
-                path = path[..^".work".Length] + ".partial";
-        }
-        if (path.EndsWith(".zip.partial", StringComparison.OrdinalIgnoreCase))
+        if (!Directory.Exists(path) && path.EndsWith(".zip.partial", StringComparison.OrdinalIgnoreCase))
         {
             string work = RequireDirectory(path[..^".partial".Length] + ".work");
             using var archive = OpenInterruptedFile(path);
@@ -150,6 +143,19 @@ public static partial class GlobalEdlBackup
         foreach (var location in locations.Values)
             await VerifyInterruptedChunkAsync(location, null, token).ConfigureAwait(false);
         return new GlobalEdlInterruptedBackup(locations);
+    }
+
+    private static string ResolveInterruptedSource(string path)
+    {
+        if (!Path.IsPathFullyQualified(path))
+            throw new ArgumentException("An absolute backup path is required.", nameof(path));
+        path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        if (!path.EndsWith(".zip.work", StringComparison.OrdinalIgnoreCase) || !Directory.Exists(path))
+            return path;
+        RequireDirectory(path);
+        string partial = path[..^".work".Length] + ".partial";
+        // A legacy backup directory can have any name, including one ending in .zip.work.
+        return File.Exists(partial) || !File.Exists(Path.Combine(path, ManifestFileName)) ? partial : path;
     }
 
     private static void AddInterruptedLocation(Dictionary<string, GlobalEdlInterruptedBackup.Location> locations,

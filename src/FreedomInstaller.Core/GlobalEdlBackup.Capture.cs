@@ -230,10 +230,12 @@ public static partial class GlobalEdlBackup
             }
 
             var choices = CaptureChoices(tables);
-            IReadOnlySet<string> selected = selectPartitions is null
-                ? choices.Where(choice => choice.SelectedByDefault).Select(choice => choice.Role).ToHashSet(StringComparer.Ordinal)
-                : await selectPartitions(choices, token).ConfigureAwait(false);
-            if (selected is null || selected.Except(choices.Select(choice => choice.Role), StringComparer.Ordinal).Any())
+            IEnumerable<string> requestedRoles = selectPartitions is null
+                ? choices.Where(choice => choice.SelectedByDefault).Select(choice => choice.Role)
+                : await selectPartitions(choices, token).ConfigureAwait(false)
+                    ?? throw new ArgumentException("No partition selection was returned.", nameof(selectPartitions));
+            var selected = requestedRoles.ToHashSet(StringComparer.Ordinal);
+            if (!selected.IsSubsetOf(choices.Select(choice => choice.Role)))
                 throw new ArgumentException("The selection contains a partition not present in the verified GPTs.", nameof(selectPartitions));
             token.ThrowIfCancellationRequested();
 
@@ -482,7 +484,11 @@ public static partial class GlobalEdlBackup
                 catch
                 {
                     // A failed device read may leave part of a large chunk. Its bytes were never committed.
-                    File.Delete(rawPath);
+                    try { File.Delete(rawPath); }
+                    catch (Exception cleanupError) when (cleanupError is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+                    {
+                        // Keep the transfer failure for endpoint verification and the capture report.
+                    }
                     throw;
                 }
 
@@ -906,9 +912,7 @@ public static partial class GlobalEdlBackup
     {
         try
         {
-            string? root = Path.GetPathRoot(directory);
-            return !string.IsNullOrEmpty(root) &&
-                string.Equals(new DriveInfo(root).DriveFormat, "FAT32", StringComparison.OrdinalIgnoreCase);
+            return IsFat32PackageFormat(BackupDestinationVolumeFormat(directory));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
             or NotSupportedException or System.Security.SecurityException)

@@ -106,7 +106,8 @@ public static partial class GlobalEdlBackup
         disputed = a.Partitions.Concat(b.Partitions).Where(p => !numbers.Contains(p.Number))
             .DistinctBy(p => (p.Number, p.Name)).ToArray();
         return new GptTable(null, size, bytes, a.DiskGuid, Math.Max(a.FirstUsableSector, b.FirstUsableSector),
-            Math.Min(a.LastUsableSector, b.LastUsableSector), agreed, a.SourceFingerprint);
+            Math.Min(a.LastUsableSector, b.LastUsableSector), agreed,
+            OriginalGptImporter.ComputeSourceFingerprint(primary!, backup!, size, bytes));
     }
 
     // Device command failures may affect only one range. Independently prove the original endpoint and

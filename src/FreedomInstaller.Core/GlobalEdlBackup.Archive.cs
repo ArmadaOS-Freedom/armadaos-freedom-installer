@@ -108,10 +108,9 @@ public static partial class GlobalEdlBackup
             source.Pin(ManifestFileName);
             source.Pin(SidecarFileName);
             byte[] manifestBytes = await source.ReadSmallAsync(ManifestFileName, MaxManifestBytes, token).ConfigureAwait(false);
-            byte[] sidecarBytes = await source.ReadSmallAsync(SidecarFileName, DigestChars, token).ConfigureAwait(false);
-
             string manifestHash = Sha256Text.Hex(manifestBytes).ToUpperInvariant();
             problem = GlobalEdlRestoreProblem.ManifestChecksum;
+            byte[] sidecarBytes = await source.ReadSmallAsync(SidecarFileName, DigestChars, token).ConfigureAwait(false);
             RequireSidecar(sidecarBytes, manifestHash);
             problem = GlobalEdlRestoreProblem.InvalidManifest;
 
@@ -167,7 +166,7 @@ public static partial class GlobalEdlBackup
 
             try
             {
-                ValidateInitialLayout(tables, manifest.Identity.Model);
+                ValidateObservedLayout(tables, manifest.Identity.Model, gptSources);
             }
             catch (InvalidDataException) when (manifest.SchemaVersion == 3)
             {
@@ -249,34 +248,11 @@ public static partial class GlobalEdlBackup
         }
     }
 
-    /// <summary>
-    /// Checks whether the archive describes an Android layout eligible for stock restore. Requires LUN0
-    /// userdata after the other partitions, no Linux partition or Linux-only type GUID anywhere, the
-    /// per-model mandatory partitions of the initial install, and exactly one <c>super</c> on LUN0.
-    /// <para>
-    /// The generic Linux data GUID is deliberately not rejected: stock Android uses it for ordinary partitions.
-    /// Only the Linux root and Linux swap GUIDs, the Linux/alternative-distribution names and the ARMADA family are
-    /// refused.
-    /// </para>
-    /// </summary>
-    internal static void ValidateInitialLayout(IReadOnlyDictionary<int, GptTable> tables, string model)
+    // The caller checks GPT completeness separately. Missing LUNs and GPT entries that
+    // disagreed between copies cannot establish that a stock partition is absent.
+    internal static void ValidateObservedLayout(IReadOnlyDictionary<int, GptTable> tables, string model,
+        IReadOnlyDictionary<int, GlobalEdlGptSource> sources)
     {
-        ArgumentNullException.ThrowIfNull(tables);
-
-        if (tables.Count != 6)
-        {
-            throw new InvalidDataException(
-                $"A global backup must describe exactly six LUN GPTs, found {tables.Count}.");
-        }
-
-        for (int lun = 0; lun < 6; lun++)
-        {
-            if (!tables.ContainsKey(lun))
-            {
-                throw new InvalidDataException($"The global backup is missing LUN{lun}.");
-            }
-        }
-
         GptPartition? userdata = null;
 
         foreach (KeyValuePair<int, GptTable> pair in tables)
@@ -307,27 +283,6 @@ public static partial class GlobalEdlBackup
             }
         }
 
-        if (userdata is null)
-        {
-            throw new InvalidDataException("The six GPTs carry no userdata partition on LUN0.");
-        }
-
-        GptTable lun0 = tables[0];
-        foreach (GptPartition partition in lun0.Partitions)
-        {
-            if (ReferenceEquals(partition, userdata))
-            {
-                continue;
-            }
-
-            long end = checked(partition.StartSector + partition.SectorCount);
-            if (end > userdata.StartSector)
-            {
-                throw new InvalidDataException(
-                    $"LUN0 partition '{partition.Name}' extends past the start of userdata.");
-            }
-        }
-
         // TB710FU is accepted for this read-only capture; its global restore stays closed (DeviceModelRoutes).
         if (string.IsNullOrWhiteSpace(model) ||
             (!string.Equals(model, ModelG4, StringComparison.Ordinal) &&
@@ -338,22 +293,28 @@ public static partial class GlobalEdlBackup
                 $"The model '{model}' has no initial-install partition contract.");
         }
 
-        if (!MatchesRoleContract(tables, model))
+        if (!MatchesRoleContract(tables, model, sources))
         {
             throw new InvalidDataException(
                 $"The captured tables do not satisfy the initial-install partition contract of model '{model}'.");
         }
 
+        if (!tables.TryGetValue(0, out GptTable? lun0)) return;
+        bool completeLun0 = sources[0] != GlobalEdlGptSource.AgreedEntries;
+        if (userdata is null && completeLun0)
+            throw new InvalidDataException("The LUN0 GPT carries no userdata partition.");
+
         int superCount = 0;
         foreach (GptPartition partition in lun0.Partitions)
         {
+            if (userdata is not null && !ReferenceEquals(partition, userdata) &&
+                checked(partition.StartSector + partition.SectorCount) > userdata.StartSector)
+                throw new InvalidDataException($"LUN0 partition '{partition.Name}' extends past the start of userdata.");
             if (string.Equals(partition.Name, "super", StringComparison.OrdinalIgnoreCase))
-            {
                 superCount++;
-            }
         }
 
-        if (superCount != 1)
+        if (superCount > 1 || (superCount == 0 && completeLun0))
         {
             throw new InvalidDataException(
                 $"LUN0 must carry exactly one super partition, found {superCount}.");
@@ -1259,15 +1220,16 @@ public static partial class GlobalEdlBackup
         return compressed;
     }
 
-    private static bool MatchesRoleContract(IReadOnlyDictionary<int, GptTable> tables, string model)
+    private static bool MatchesRoleContract(IReadOnlyDictionary<int, GptTable> tables, string model,
+        IReadOnlyDictionary<int, GlobalEdlGptSource> sources)
     {
         InternalInstallBackupRoles roles = InternalInstallBackupRoles.ForModel(model);
 
         foreach ((int lun, string name) in roles.Partitions)
         {
+            if (!tables.TryGetValue(lun, out GptTable? table)) continue;
             int count = 0;
-
-            foreach (GptPartition partition in tables[lun].Partitions)
+            foreach (GptPartition partition in table.Partitions)
             {
                 if (string.Equals(partition.Name, name, StringComparison.OrdinalIgnoreCase))
                 {
@@ -1275,10 +1237,8 @@ public static partial class GlobalEdlBackup
                 }
             }
 
-            if (count != 1)
-            {
+            if (count > 1 || (count == 0 && sources[lun] != GlobalEdlGptSource.AgreedEntries))
                 return false;
-            }
         }
 
         return true;

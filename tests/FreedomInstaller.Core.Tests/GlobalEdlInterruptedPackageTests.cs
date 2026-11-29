@@ -53,6 +53,8 @@ public sealed class GlobalEdlInterruptedPackageTests
             Assert.NotNull(inspected);
             Assert.Equal(chunk.FileName, Assert.Single(inspected.Chunks).FileName);
             Assert.Equal(expected.Length, inspected.RawBytes);
+            var selectedWork = await GlobalEdlBackup.TryInspectPartialAsync(work.FullName + Path.DirectorySeparatorChar);
+            Assert.Equal(chunk.FileName, Assert.Single(Assert.IsType<GlobalEdlInterruptedBackup>(selectedWork).Chunks).FileName);
             using var output = new MemoryStream();
             await inspected.CopyVerifiedChunkAsync(chunk.FileName, output);
             Assert.Equal(expected, output.ToArray());
@@ -75,6 +77,12 @@ public sealed class GlobalEdlInterruptedPackageTests
             var legacy = new GlobalEdlManifest { SchemaVersion = 2, State = "partial" };
             legacy.Regions.Add(new GlobalEdlRegion { Chunks = new() { chunk } });
             await GlobalEdlBackup.WriteManifestAsync(root.FullName, legacy, CancellationToken.None);
+            string legacyWork = Directory.CreateDirectory(Path.Combine(root.FullName, "old.zip.work")).FullName;
+            File.Copy(gzipPath, Path.Combine(legacyWork, chunk.FileName));
+            await GlobalEdlBackup.WriteManifestAsync(legacyWork, legacy, CancellationToken.None);
+            var partialLegacy = await GlobalEdlBackup.TryInspectPartialAsync(legacyWork + Path.DirectorySeparatorChar);
+            Assert.Equal(chunk.FileName, Assert.Single(Assert.IsType<GlobalEdlInterruptedBackup>(partialLegacy).Chunks).FileName);
+
             var old = await GlobalEdlBackup.TryInspectPartialAsync(root.FullName);
             Assert.NotNull(old);
             Assert.Single(old.Chunks);

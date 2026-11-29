@@ -21,12 +21,7 @@ internal static class LibUsbDeviceBinding
         try
         {
             var product = readProduct(device);
-            var tokens = product?.Split('_')
-                .Where(token => token.StartsWith("SN:", StringComparison.OrdinalIgnoreCase))
-                .ToArray();
-            return expectedSerial.Length == 8 && expectedSerial.All(Uri.IsHexDigit) &&
-                tokens is { Length: 1 } &&
-                string.Equals(tokens[0][3..], expectedSerial, StringComparison.OrdinalIgnoreCase)
+            return MatchesExpectedSerial(product, expectedSerial)
                 ? device
                 : throw new IOException("The open USB device did not report the single expected bus serial.");
         }
@@ -35,5 +30,15 @@ internal static class LibUsbDeviceBinding
             close(device);
             throw;
         }
+    }
+
+    internal static bool MatchesExpectedSerial(string? product, string expectedSerial)
+    {
+        var tokens = product?.Split('_')
+            .Where(token => token.StartsWith("SN:", StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        return expectedSerial.Length == 8 && expectedSerial.All(Uri.IsHexDigit) &&
+            tokens is { Length: 1 } &&
+            string.Equals(tokens[0][3..], expectedSerial, StringComparison.OrdinalIgnoreCase);
     }
 }

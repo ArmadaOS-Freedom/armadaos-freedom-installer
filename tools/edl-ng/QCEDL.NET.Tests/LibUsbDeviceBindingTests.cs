@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Xml.Linq;
 using Qualcomm.EmergencyDownload.Layers.APSS.Firehose;
+using Qualcomm.EmergencyDownload.Layers.APSS.Firehose.Xml.Elements;
 using Qualcomm.EmergencyDownload.Transport;
 
 namespace QCEDL.NET.Tests;
@@ -11,6 +12,16 @@ public sealed class LibUsbDeviceBindingTests
     private const string Serial = "0011AABB";
     private const string OriginalProduct = "QUSB__BULK_CID:0402_SN:0011AABB";
     private static readonly byte[] Ack = "<data><response value=\"ACK\" /></data>"u8.ToArray();
+
+    [Theory]
+    [InlineData(null, StorageType.Ufs)]
+    [InlineData(StorageType.Ufs, StorageType.Ufs)]
+    [InlineData(StorageType.Sdcc, StorageType.Sdcc)]
+    [InlineData(StorageType.Nand, StorageType.Nand)]
+    public void RecoveryAndConfigurationResolveTheSameStorageType(StorageType? requested, StorageType resolved)
+    {
+        Assert.Equal(resolved, requested.WithFirehoseDefault());
+    }
 
     private sealed class Device(string? productWhenOpened, FirehoseEraseRecordingTransport? transport = null)
     {

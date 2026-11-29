@@ -11,7 +11,7 @@ namespace FreedomInstaller.Core;
 /// <summary>Owns the open files of a directory backup or the single handle to a packaged backup.</summary>
 internal sealed class GlobalEdlArchiveSource : IDisposable
 {
-    private readonly Dictionary<string, FileStream> _files = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, FileStream> _files = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ZipArchiveEntry> _entries = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim _readLock = new(1, 1);
     private FileStream? _package;
@@ -79,9 +79,15 @@ internal sealed class GlobalEdlArchiveSource : IDisposable
 
     internal void PinChunks(IReadOnlyList<string> names)
     {
+        HashSet<string>? claimed = IsZip ? new(_entries.Comparer) : null;
         foreach (string name in names)
+        {
             Pin(name);
-        if (IsZip && _entries.Count != names.Count + 2)
+            if (claimed is not null && !claimed.Add(name))
+                throw GlobalEdlRestoreProblem.InvalidEntries.Error($"Multiple manifest references select the same ZIP entry '{name}'.");
+        }
+        // The manifest and its checksum were pinned before these .gz entries.
+        if (claimed is not null && _entries.Count != claimed.Count + 2)
             throw GlobalEdlRestoreProblem.InvalidEntries.Error("The backup ZIP carries entries outside the verified manifest.");
     }
 
