@@ -849,7 +849,7 @@ public partial class MainWindow
         var progress = new Progress<InternalBackupProgress>(RenderBackupProgress);
         // Core reads the 9008 endpoint (ioreg, synchronous) before its first await, so the call runs on a worker
         // thread; the Progress<T> made here still posts back to the UI thread.
-        var set = await Task.Run(() => InternalInstallBackup.CreateAsync(client, parent, progress, token), token);
+        var set = await Task.Run(() => InternalInstallBackup.CreateForFirstInstallAsync(client, parent, deviceCheck: null, progress, token), token);
         _internalInstallBackup = set;
         InternalInstallBackupProgressBar.IsIndeterminate = false;
         InternalInstallBackupProgressBar.Value = 100;

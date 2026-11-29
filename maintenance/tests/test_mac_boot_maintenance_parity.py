@@ -213,7 +213,7 @@ class MacBootMaintenanceParityTests(unittest.TestCase):
             self.assertTrue(sites, call)
             for site in sites:
                 guard = wpf[max(0, site - 200):site]
-                self.assertRegex(guard, r"internalAutoBranch\s*&&[^;]*\?\s*await\s*$", call)
+                self.assertRegex(guard, r":\s*internalAutoBranch\s*\?\s*await\s*$", call)
             self.assertNotIn(call, _code(MAC_CODE))
 
     def test_write_route_gate_is_the_wpf_one(self):

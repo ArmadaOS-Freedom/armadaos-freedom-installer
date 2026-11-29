@@ -842,11 +842,11 @@ public partial class MainWindow
                                 existingDirectory!,
                                 progress,
                                 token)
-                            : internalAutoBranch && _internalInstallDeviceCheck is { } checkedDevice
+                            : internalAutoBranch
                             ? await InternalInstallBackup.CreateForFirstInstallAsync(
                                 activeClient,
                                 parentPath,
-                                checkedDevice,
+                                _internalInstallDeviceCheck,
                                 progress,
                                 token,
                                 diagnosticAblCaptures.Add)

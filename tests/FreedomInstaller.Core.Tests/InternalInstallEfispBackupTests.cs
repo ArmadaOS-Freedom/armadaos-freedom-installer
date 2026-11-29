@@ -378,6 +378,103 @@ public sealed class InternalInstallEfispBackupTests : IClassFixture<EdlClientToo
         Assert.Equal(efispSha, efispJson.GetProperty("sha256").GetString(), ignoreCase: true);
     }
 
+    [Theory]
+    [InlineData(false, "TB322FC", 64)]
+    [InlineData(true, "TB323FU", 74)]
+    public async Task FirstInstall_Y700FactoryRecoveryRoundTrip(bool gen5, string model, int expectedFiles)
+    {
+        var (tools, root) = Chosen(gen5, nameof(FirstInstall_Y700FactoryRecoveryRoundTrip));
+        await VerifyFactoryRecoveryRoundTrip(tools, root, model, expectedFiles);
+    }
+
+    [Tb710fuRealBundleFact]
+    public async Task FirstInstall_Tb710fuFactoryRecoveryRoundTrip()
+    {
+        string root = _g4.NewCaseDirectory(nameof(FirstInstall_Tb710fuFactoryRecoveryRoundTrip));
+        using var bundle = File.OpenRead(Environment.GetEnvironmentVariable(Tb710fuToolchainTests.BundleEnvironmentVariable)!);
+        using var tools = await EdlToolchain.LoadAsync(bundle, Directory.CreateDirectory(Path.Combine(root, "tools")).FullName);
+        await VerifyFactoryRecoveryRoundTrip(tools, root, "TB710FU", 62);
+    }
+
+    // Labels and LUNs come from the G4/G5 device GPTs and the TB710FU CN .414 factory GPT.
+    // Geometry, device identities and partition contents are synthetic.
+    private static async Task VerifyFactoryRecoveryRoundTrip(EdlToolchain tools, string root, string model, int expectedFiles)
+    {
+        Assert.Equal(model, tools.Model);
+        bool gen5 = model == "TB323FU";
+        var extras = FactoryRecoveryPartitions(gen5);
+        string[]? lun0 = model == "TB710FU"
+            ? IB001SyntheticDevice.Lun0Roles.Except(new[] { "lenovocust", "lenovoraw" }).ToArray()
+            : null;
+        var device = IB001SyntheticDevice.Create(gen5: gen5, archiveLayout: true, includeEfisp: gen5,
+            lun0Roles: lun0, additionalPartitions: extras);
+        var (client, runner) = NewClient(tools, device);
+        using var captured = await InternalInstallBackup.CreateForFirstInstallAsync(client, root, deviceCheck: null);
+        Assert.Equal(expectedFiles, captured.Files.Count);
+        foreach (var (lun, role) in extras)
+        {
+            Assert.Equal(lun, captured.Files[role].Lun);
+        }
+        foreach (string role in new[] { "persist", "cdt", "modemst1", "modemst2", "fsg", "fsc" })
+        {
+            Assert.Contains(role, captured.Files.Keys);
+        }
+
+        using var reopened = await InternalInstallBackup.OpenExistingAsync(client, captured.DirectoryPath);
+        using var artifacts = await InternalInstallArtifacts.PrepareAsync(reopened, 16,
+            new PackageStorage(1L << 30, 8L << 30, 4L << 30, 1L << 30), root, CancellationToken.None);
+        string image = artifacts.BoardSummary.FilePath;
+        Assert.Equal(TwoGiB, new FileInfo(image).Length);
+        string directory = await BoardRecoveryBackup.ExtractAsync(image, model, artifacts.BackupPartition.PartUuid,
+            root, CancellationToken.None);
+        using var recovered = await InternalInstallBackup.OpenRecoveryAsync(client, directory);
+        Assert.Equal(captured.Files.Keys.OrderBy(key => key), recovered.Files.Keys.OrderBy(key => key));
+        foreach (var original in captured.Files.Values)
+        {
+            var restored = recovered.Files[original.Role];
+            Assert.Equal(original.Lun, restored.Lun);
+            Assert.Equal(original.Length, new FileInfo(restored.FilePath).Length);
+            Assert.Equal(original.Sha256, Sha256File(restored.FilePath), ignoreCase: true);
+        }
+        Assert.Equal(0, runner.WriteOrResetCount);
+    }
+
+    private static (int Lun, string Name)[] FactoryRecoveryPartitions(bool gen5)
+    {
+        var roles = new List<(int, string)> { (3, "ddr"), (4, "storsec"), (4, "tzsc") };
+        void BothSlots(int lunA, int lunB, params string[] names)
+        {
+            foreach (string name in names)
+            {
+                roles.Add((lunA, name + "_a"));
+                roles.Add((lunB, name + "_b"));
+            }
+        }
+        BothSlots(4, 4, "tz", "hyp", "keymaster", "uefisecapp", "spuservice");
+        if (gen5)
+        {
+            roles.Add((5, "fs_bkup"));
+            BothSlots(4, 4, "tz_ac_config", "hyp_ac_config", "tz_qti_config");
+            BothSlots(1, 2, "tme_fw", "tme_seq_patch", "tme_config");
+        }
+        return roles.ToArray();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FirstInstall_RejectsMisplacedOrDuplicateTeeBeforePartitionReads(bool duplicate)
+    {
+        var (tools, root) = Chosen(false, nameof(FirstInstall_RejectsMisplacedOrDuplicateTeeBeforePartitionReads) + duplicate);
+        var extra = duplicate ? new[] { (4, "tz_a"), (4, "tz_a") } : new[] { (5, "tz_a") };
+        var (client, runner) = NewClient(tools, IB001SyntheticDevice.Create(additionalPartitions: extra));
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => InternalInstallBackup.CreateForFirstInstallAsync(client, root, deviceCheck: null));
+        Assert.Contains("tz_a", error.Message);
+        Assert.Equal(12, runner.Reads.Count);
+        Assert.Equal(0, runner.WriteOrResetCount);
+    }
+
     // ---- helpers -------------------------------------------------------
 
     private static int BaseRoleCount(bool gen5) => gen5 ? 47 : 51;
@@ -401,18 +498,22 @@ public sealed class InternalInstallEfispBackupTests : IClassFixture<EdlClientToo
     /// <summary>Synthetic identity: no real serial, endpoint or dump is used.</summary>
     private static EdlEntryResult NewBinding(EdlToolchain toolchain)
     {
-        bool gen5 = string.Equals(toolchain.Model, "TB323FU", StringComparison.Ordinal);
+        string firmware = toolchain.Model switch
+        {
+            "TB322FC" => MaintenanceProfiles.AndroidBuild,
+            "TB323FU" => "TB323FU_CN_OPEN_USER_Q00020.0_A16_ZUXOS_2.0.11.043_ST_260309",
+            "TB710FU" => "TB710FU_CN_OPEN_USER_Q00019.0_A16_ZUI_17.5.04.414_ST_260320",
+            _ => throw new ArgumentOutOfRangeException(nameof(toolchain)),
+        };
 
         return new(
             new AndroidMaintenanceIdentity(
                 new DeviceIdentity(E003EdlTestData.SocSerialDecimal, toolchain.Model, BootloaderState.Unknown)
                 {
                     Firmware = new FirmwareSnapshot(
-                        gen5
-                            ? "TB323FU_CN_OPEN_USER_Q00020.0_A16_ZUXOS_2.0.11.043_ST_260309"
-                            : MaintenanceProfiles.AndroidBuild,
+                        firmware,
                         BuildFingerprint: "synthetic/efisp-backup-test/" + toolchain.Model,
-                        AndroidRelease: gen5 ? "16" : "15",
+                        AndroidRelease: toolchain.Model == "TB322FC" ? "15" : "16",
                         SecurityPatch: "2026-01-01",
                         AndroidReportedBootloaderState: BootloaderState.Locked),
                 },
