@@ -27,6 +27,7 @@
   "Dynamic.Global.Error.SlotConflict": "备份中的分区表和安卓启动记录指向不同的 A/B 槽位，无法确定恢复后该从哪个槽位启动。请核对备份来源。",
   "Dynamic.Global.Error.UnknownSlot": "备份中缺少有效的启动槽位记录，或记录相互矛盾，无法确定恢复后该从 A 槽还是 B 槽启动。",
   "Dynamic.Global.Error.BootMapping": "无法核实这台平板的 A/B 引导分区与存储芯片启动单元的对应关系。请确认备份和机型匹配。",
+  "Dynamic.Global.Error.DeviceIdentityUnconfirmed": "无法确认当前连接的平板就是创建这份备份的那台。请只连接原来的平板，再重试还原。",
   "Dynamic.Global.Error.BootUnitUnconfirmed": "未能确认平板已选中恢复所需的启动单元。请保留连接和恢复记录。",
   "Dynamic.Global.Error.ReadbackMismatch": "无法确认平板上写入的数据与备份一致。请保留连接和恢复记录。",
   "Dynamic.ErrorDetail.EdlTimeout": "在 {0} 秒内未检测到平板的 9008 连接。请检查 USB 数据线和接口。",

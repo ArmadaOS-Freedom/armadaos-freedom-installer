@@ -27,6 +27,7 @@
   "Dynamic.Global.Error.SlotConflict": "The partition table and Android boot control record in the backup point to different A/B slots. The installer cannot determine which slot to boot after restore. Check the source of the backup.",
   "Dynamic.Global.Error.UnknownSlot": "The backup has missing, invalid, or inconsistent boot slot records. The installer cannot determine whether the tablet should boot from slot A or B after restore.",
   "Dynamic.Global.Error.BootMapping": "The mapping between the A/B boot partitions and the storage boot units could not be verified. Check that the backup matches this model.",
+  "Dynamic.Global.Error.DeviceIdentityUnconfirmed": "The installer could not verify that the connected tablet is the one that created this backup. Connect only the original tablet and retry the restore.",
   "Dynamic.Global.Error.BootUnitUnconfirmed": "The tablet did not confirm selection of the required storage boot unit. Keep it connected and retain the restore records.",
   "Dynamic.Global.Error.ReadbackMismatch": "The installer could not verify that the data written to the tablet matches the backup. Keep it connected and retain the restore records.",
   "Dynamic.ErrorDetail.EdlTimeout": "No 9008 connection from the tablet was detected within {0} seconds. Check the USB cable and port.",

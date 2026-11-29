@@ -391,6 +391,9 @@ internal sealed class GlobalEdlTestRunner : ICommandRunner
 
     internal Func<int, long, long, bool>? RejectRead { get; set; }
 
+    // The physical handle opened by a subprocess can differ from the endpoint still visible to discovery.
+    internal Func<string, string?>? OpenedBusSerial { get; set; }
+
     internal bool FailNextWrite { get; set; }
 
     internal Func<int, long?>? GeometryOverride { get; set; }
@@ -417,6 +420,10 @@ internal sealed class GlobalEdlTestRunner : ICommandRunner
         }
 
         string verb = command.Arguments[0];
+        int bound = command.Arguments.ToList().IndexOf("--expected-bus-serial");
+        if (bound >= 0 && OpenedBusSerial is not null &&
+            !string.Equals(command.Arguments[bound + 1], OpenedBusSerial(verb), StringComparison.OrdinalIgnoreCase))
+            return "[ERROR] restore-device-identity-unconfirmed: The opened device does not match the expected bus serial.";
         switch (verb)
         {
             case "printgpt":

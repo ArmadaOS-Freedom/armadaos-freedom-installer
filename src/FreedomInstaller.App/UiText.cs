@@ -190,6 +190,9 @@ internal sealed partial class UiText
         if (value is InvalidDataException invalid && invalid.Data[typeof(GlobalEdlRestoreProblem)] is GlobalEdlRestoreProblem reason)
             return GlobalRestoreFailure(reason);
 
+        if (value is Exception deviceError && IsRestoreDeviceIdentityError(deviceError.Message))
+            return new UiMessage("Dynamic.Global.Error.DeviceIdentityUnconfirmed");
+
         if (value is InternalInstallWorkDiskSpaceException space)
         {
             return WorkDiskSpaceFailure(space);

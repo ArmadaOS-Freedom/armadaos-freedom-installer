@@ -419,11 +419,16 @@ public sealed partial class EdlClient
     /// the file length and SHA-256, has passed.
     /// </para>
     /// </summary>
-    public async Task<EdlProbeEvidence> ProbeRawGeometryAsync(
+    public Task<EdlProbeEvidence> ProbeRawGeometryAsync(
         int lun,
         bool initialLoader,
         string newOutputFile,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        ProbeRawGeometryAsync(lun, initialLoader, newOutputFile, null, cancellationToken);
+
+    internal async Task<EdlProbeEvidence> ProbeRawGeometryAsync(
+        int lun, bool initialLoader, string newOutputFile, string? restoreBusSerial,
+        CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -451,7 +456,8 @@ public sealed partial class EdlClient
         TimeSpan timeout = initialLoader ? ProbeInitialTimeout : ProbeWarmTimeout;
         ProcessCommand command = new(
             Toolchain.ClientPath,
-            BuildArguments("read-sector", "0", "1", canonicalOutput, "--lun", Invariant(lun)),
+            BindRestoreTransport(BuildArguments("read-sector", "0", "1", canonicalOutput, "--lun", Invariant(lun)),
+                restoreBusSerial, expectedSerial),
             timeout);
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -591,6 +597,11 @@ public sealed partial class EdlClient
         CancellationToken cancellationToken = default) =>
         ReadCoreAsync(lun, startSector, sectorCount, newOutputPath, false, progress, logPrefix, cancellationToken);
 
+    internal Task<EdlReadEvidence> ReadForRestoreAsync(
+        int lun, long startSector, long sectorCount, string outputPath, IProgress<EdlTransferProgress> progress,
+        string logPrefix, string restoreBusSerial, CancellationToken cancellationToken) =>
+        ReadCoreAsync(lun, startSector, sectorCount, outputPath, false, progress, logPrefix, cancellationToken, restoreBusSerial);
+
     internal Task<EdlReadEvidence> ReadSha256Async(
         int lun,
         long startSector,
@@ -608,7 +619,8 @@ public sealed partial class EdlClient
         bool hashOnly,
         IProgress<EdlTransferProgress>? progress,
         string? logPrefix,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? restoreBusSerial = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -677,7 +689,7 @@ public sealed partial class EdlClient
             : BuildArguments("read-sector", Invariant(startSector), Invariant(sectorCount), newOutputPath, "--lun", Invariant(lun));
         ProcessCommand command = new(
             Toolchain.ClientPath,
-            arguments,
+            BindRestoreTransport(arguments, restoreBusSerial, expectedSerial),
             ByteDependentTimeout(byteCount, ReadTimeout))
         {
             OutputReceived = observer,
@@ -778,6 +790,11 @@ public sealed partial class EdlClient
         CancellationToken cancellationToken = default) =>
         WriteCoreAsync(lun, startSector, file, null, progress, logPrefix, cancellationToken);
 
+    internal Task<EdlWriteEvidence> WriteForRestoreAsync(
+        int lun, long startSector, VerifiedEdlFile file, IProgress<EdlTransferProgress> progress,
+        string logPrefix, string restoreBusSerial, CancellationToken cancellationToken) =>
+        WriteCoreAsync(lun, startSector, file, null, progress, logPrefix, cancellationToken, restoreBusSerial);
+
     internal Task<EdlWriteEvidence> WriteGzipAsync(
         int lun,
         long startSector,
@@ -797,7 +814,8 @@ public sealed partial class EdlClient
         VerifiedGzipEdlImage? gzip,
         IProgress<EdlTransferProgress>? progress,
         string? logPrefix,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? restoreBusSerial = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -871,7 +889,7 @@ public sealed partial class EdlClient
                 "--gzip-expanded-bytes", Invariant(byteCount), "--gzip-compressed-sha256", file.Sha256);
         ProcessCommand command = new(
             Toolchain.ClientPath,
-            arguments,
+            BindRestoreTransport(arguments, restoreBusSerial, expectedSerial),
             ByteDependentTimeout(byteCount, WriteTimeout))
         {
             OutputReceived = observer,
@@ -896,7 +914,7 @@ public sealed partial class EdlClient
             ClearSessionProof();
             throw new IOException(
                 $"write-sector outcome unknown: the command was invoked for LUN {lun} but its result could " +
-                "not be established.",
+                "not be established." + (restoreBusSerial is null ? string.Empty : " " + exception.Message),
                 exception);
         }
 
@@ -1408,6 +1426,15 @@ public sealed partial class EdlClient
     }
 
     // ------------------------------------------------------------------ command construction
+
+    private static string[] BindRestoreTransport(string[] arguments, string? restoreBusSerial, string connectedSerial)
+    {
+        if (restoreBusSerial is null)
+            return arguments;
+        if (!string.Equals(restoreBusSerial, connectedSerial, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("restore-device-identity-unconfirmed: The connected device does not match the restore backup.");
+        return [.. arguments, "--expected-bus-serial", connectedSerial];
+    }
 
     private string[] BuildArguments(params string[] head)
     {

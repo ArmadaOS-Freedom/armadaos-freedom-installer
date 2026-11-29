@@ -43,6 +43,13 @@ public sealed partial class GlobalEdlBackupRestoreTests
         Assert.Equal(target, plan.TargetBootLun);
 
         var result = await GlobalEdlRestore.ExecuteAsync(plan, plan.ConfirmationId);
+        Assert.All(runner.Commands.Where(command => command.Arguments[0] is "read-sector" or "write-sector" or "select-boot-lun"),
+            command =>
+            {
+                int option = command.Arguments.ToList().IndexOf("--expected-bus-serial");
+                Assert.True(option >= 0);
+                Assert.Equal(archive.Identity.BusSerialHex, command.Arguments[option + 1]);
+            });
         var journal = JsonNode.Parse(File.ReadAllText(plan.JournalPath))!;
         var stagedMisc = journal["entries"]!.AsArray().Single(entry =>
             entry!["role"]!.GetValue<string>() == plan.MiscRegion.Role && entry["offsetBytes"]!.GetValue<long>() == 0)!;
@@ -74,6 +81,32 @@ public sealed partial class GlobalEdlBackupRestoreTests
         }
 
         Assert.Equal(0, runner.ResetCount);
+    }
+
+    [Theory]
+    [InlineData(false, null)]
+    [InlineData(false, "FFFFFFFF")]
+    [InlineData(true, null)]
+    [InlineData(true, "FFFFFFFF")]
+    public async Task Restore_sends_no_writes_if_the_opened_device_cannot_be_bound(bool swapAtFirstWrite, string? otherSerial)
+    {
+        var (device, caseDir) = Case(false);
+        var (_, _, source) = NewClient(device, false);
+        using var archive = await GlobalEdlBackup.CreateAsync(source, caseDir);
+        var (runner, _, client) = NewClient(device, false);
+        using var plan = await GlobalEdlRestore.PrepareAsync(client, archive, caseDir);
+
+        runner.OpenedBusSerial = verb => swapAtFirstWrite && verb != "write-sector"
+            ? runner.BusSerialHex : otherSerial;
+        var result = await GlobalEdlRestore.ExecuteAsync(plan, plan.ConfirmationId);
+
+        Assert.False(result.Success);
+        Assert.Contains("restore-device-identity-unconfirmed:", result.Error);
+        Assert.Empty(runner.Writes);
+        Assert.False(result.InitializationQueued);
+        Assert.DoesNotContain(runner.Commands, command => command.Arguments[0] == "select-boot-lun");
+        Assert.Equal(0, runner.ResetCount);
+        Assert.Equal(swapAtFirstWrite, runner.Commands.Any(command => command.Arguments[0] == "write-sector"));
     }
 
     [Fact]

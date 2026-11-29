@@ -17,6 +17,7 @@ namespace QCEDL.CLI.Core;
 
 internal sealed partial class EdlManager(GlobalOptionsBinder globalOptions, string? expectedBusSerial = null) : IDisposable
 {
+    private bool BindRecoveryUsbHandle { get; init; }
     private string? _devicePath;
     private Guid? _deviceGuid;
     private IQualcommTransport? _transport;
@@ -516,6 +517,14 @@ internal sealed partial class EdlManager(GlobalOptionsBinder globalOptions, stri
     private bool FindDevice(int[]? requestedPids = null)
     {
         Logging.Log("Searching for Qualcomm EDL device...", LogLevel.Trace);
+        if (OperatingSystem.IsMacOS() && BindRecoveryUsbHandle)
+        {
+            // The bound transport enumerates and opens the actual 9008 handle in a single operation.
+            _devicePath = $"usb:vid_{DefaultVid:X4},pid_9008";
+            _deviceGuid = WinUsbGuid;
+            return true;
+        }
+
         var pidsToFind = requestedPids ??
             (globalOptions.Pid.HasValue ? [globalOptions.Pid.Value] : DefaultPids);
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux) || RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
@@ -537,6 +546,29 @@ internal sealed partial class EdlManager(GlobalOptionsBinder globalOptions, stri
         return false;
     }
 
+    internal static EdlManager ForRecoveryCommand(GlobalOptionsBinder options, string? expectedSerial)
+    {
+        if (expectedSerial is not null)
+        {
+            if ((!OperatingSystem.IsWindows() && !OperatingSystem.IsMacOS()) ||
+                options.HostDevAsTarget is not null || options.RadxaWosPlatform ||
+                options.MemoryType != StorageType.Ufs || options.Slot != 0)
+            {
+                throw new NotSupportedException("Serial-bound recovery requires the Windows or macOS UFS Firehose transport.");
+            }
+            if (OperatingSystem.IsMacOS() && ((options.Vid ?? DefaultVid) != DefaultVid || options.Pid is not (null or 0x9008)))
+            {
+                throw new NotSupportedException("Serial-bound macOS recovery requires a Qualcomm 9008 device.");
+            }
+            if (expectedSerial.Length != 8 || !expectedSerial.All(Uri.IsHexDigit))
+            {
+                throw new ArgumentException("restore-device-identity-unconfirmed: The expected bus serial must be eight hexadecimal digits.", nameof(expectedSerial));
+            }
+        }
+
+        return new EdlManager(options, expectedSerial) { BindRecoveryUsbHandle = expectedSerial is not null };
+    }
+
     private IQualcommTransport OpenTransport()
     {
         if (string.IsNullOrEmpty(_devicePath) || !_deviceGuid.HasValue)
@@ -547,6 +579,13 @@ internal sealed partial class EdlManager(GlobalOptionsBinder globalOptions, stri
         var backend = _deviceGuid == ComPortGuid
             ? TransportBackend.WindowsQud
             : TransportBackend.LibUsb;
+        if (backend == TransportBackend.LibUsb && BindRecoveryUsbHandle && expectedBusSerial is not null)
+        {
+            var transport = new LibUsbTransport(_devicePath, expectedBusSerial);
+            Logging.Log($"Qualcomm EDL device selected: {_devicePath} on bus {transport.VerifiedProduct} (Interface: libusb)", LogLevel.Debug);
+            return transport;
+        }
+
         return QualcommTransportFactory.Open(_devicePath, backend);
     }
 

@@ -390,7 +390,7 @@ public static class GlobalEdlRestore
                 "probe-pass-lun" + Invariant(lun) + ".bin");
 
             EdlProbeEvidence evidence = await client
-                .ProbeRawGeometryAsync(lun, initialLoader, probePath, token)
+                .ProbeRawGeometryAsync(lun, initialLoader, probePath, saved.BusSerialHex, token)
                 .ConfigureAwait(false);
 
             RequireProbe(evidence, RequireManifestLun(manifest, lun), saved, initialLoader);
@@ -557,7 +557,7 @@ public static class GlobalEdlRestore
                     "probe-exec-lun" + Invariant(lun) + "-pass1.bin");
 
                 EdlProbeEvidence evidence = await plan.Client
-                    .ProbeRawGeometryAsync(lun, initialLoader, probePath, token)
+                    .ProbeRawGeometryAsync(lun, initialLoader, probePath, plan.Identity.BusSerialHex, token)
                     .ConfigureAwait(false);
 
                 RequireProbe(evidence, plan.Luns[lun], plan.Identity, initialLoader);
@@ -1482,12 +1482,13 @@ public static class GlobalEdlRestore
             session.AnyWriteStarted = true;
 
             EdlWriteEvidence writeEvidence = await plan.Client
-                .WriteAsync(
+                .WriteForRestoreAsync(
                     region.Lun,
                     startSector,
                     new VerifiedEdlFile(rawPath, chunk.RawBytes, writeSha),
                     new TransferObserver(plan.LogsDirectory, writeStage, region.Role, region.Lun, chunkBase, stageTotal, session.Progress),
                     BuildLogPrefix(plan.LogsDirectory, region.Role + suffix + "-write"),
+                    plan.Identity.BusSerialHex,
                     token)
                 .ConfigureAwait(false);
 
@@ -1501,13 +1502,14 @@ public static class GlobalEdlRestore
             session.Stage = readbackStage;
 
             EdlReadEvidence readEvidence = await plan.Client
-                .ReadAsync(
+                .ReadForRestoreAsync(
                     region.Lun,
                     startSector,
                     sectorCount,
                     readbackPath,
                     new TransferObserver(plan.LogsDirectory, readbackStage, region.Role, region.Lun, chunkBase, stageTotal, session.Progress),
                     BuildLogPrefix(plan.LogsDirectory, region.Role + suffix + "-read"),
+                    plan.Identity.BusSerialHex,
                     token)
                 .ConfigureAwait(false);
 
@@ -1623,13 +1625,14 @@ public static class GlobalEdlRestore
         session.AnyWriteStarted = true;
 
         EdlWriteEvidence writeEvidence = await plan.Client
-            .WriteAsync(
+            .WriteForRestoreAsync(
                 0,
                 misc.StartSector,
                 new VerifiedEdlFile(plan.BcbOverlayPath, overlay.Length, plan.BcbOverlaySha256),
                 new TransferObserver(
                     plan.LogsDirectory, "initialize-android", BcbRole, 0, 0, overlay.Length, session.Progress),
                 BuildLogPrefix(plan.LogsDirectory, "bcb-write"),
+                plan.Identity.BusSerialHex,
                 token)
             .ConfigureAwait(false);
 
@@ -1640,7 +1643,7 @@ public static class GlobalEdlRestore
         SaveJournal(plan.JournalPath, session.Journal);
 
         EdlReadEvidence readEvidence = await plan.Client
-            .ReadAsync(
+            .ReadForRestoreAsync(
                 0,
                 misc.StartSector,
                 sectorCount,
@@ -1648,6 +1651,7 @@ public static class GlobalEdlRestore
                 new TransferObserver(
                     plan.LogsDirectory, "initialize-android", BcbRole, 0, 0, overlay.Length, session.Progress),
                 BuildLogPrefix(plan.LogsDirectory, "bcb-read"),
+                plan.Identity.BusSerialHex,
                 token)
             .ConfigureAwait(false);
 

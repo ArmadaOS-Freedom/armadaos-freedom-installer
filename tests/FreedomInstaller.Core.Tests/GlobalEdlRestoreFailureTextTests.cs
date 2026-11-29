@@ -76,6 +76,7 @@ public sealed partial class GlobalEdlBackupRestoreTests
     }
 
     [Theory]
+    [InlineData("write-sector outcome unknown: restore-device-identity-unconfirmed: the serial changed", "创建这份备份", "original tablet")]
     [InlineData("Could not confirm UFS boot unit 2: no reply", "启动单元", "storage boot unit")]
     [InlineData("The readback of 'boot_a' does not hash to the written bytes.", "写入的数据与备份一致", "data written to the tablet")]
     public void Restore_execution_shows_a_localized_reason_and_preserves_the_journal(string reason, string chinese, string english)

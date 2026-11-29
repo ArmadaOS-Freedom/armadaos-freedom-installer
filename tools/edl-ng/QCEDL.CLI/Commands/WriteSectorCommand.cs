@@ -21,6 +21,9 @@ internal sealed class WriteSectorCommand
         description: "Specify the LUN number to write to.",
         getDefaultValue: () => 0);
 
+    private static readonly Option<string?> ExpectedBusSerialOption = new(
+        "--expected-bus-serial", "Require this eight-digit USB bus serial on the selected recovery device.");
+
     private static readonly Option<long?> GzipExpandedBytesOption = new(
         "--gzip-expanded-bytes", "Stream a gzip input with this exact expanded byte length.");
 
@@ -35,7 +38,8 @@ internal sealed class WriteSectorCommand
             FilenameArgument,
             LunOption,
             GzipExpandedBytesOption,
-            GzipCompressedSha256Option
+            GzipCompressedSha256Option,
+            ExpectedBusSerialOption
         };
 
         _ = FilenameArgument.ExistingOnly();
@@ -49,7 +53,8 @@ internal sealed class WriteSectorCommand
                 parsed.GetValueForArgument(FilenameArgument),
                 parsed.GetValueForOption(LunOption),
                 parsed.GetValueForOption(GzipExpandedBytesOption),
-                parsed.GetValueForOption(GzipCompressedSha256Option));
+                parsed.GetValueForOption(GzipCompressedSha256Option),
+                parsed.GetValueForOption(ExpectedBusSerialOption));
         });
 
         return command;
@@ -61,7 +66,8 @@ internal sealed class WriteSectorCommand
         FileInfo inputFile,
         uint lun,
         long? gzipExpandedBytes,
-        string? gzipCompressedSha256)
+        string? gzipCompressedSha256,
+        string? expectedBusSerial)
     {
         Logging.Log($"Executing 'write-sector' command: LUN {lun}, Start LBA {startSector}, File '{inputFile.FullName}'...", LogLevel.Trace);
 
@@ -100,7 +106,7 @@ internal sealed class WriteSectorCommand
                 fileStream.Position = 0;
             }
 
-            using var manager = new EdlManager(globalOptions);
+            using var manager = EdlManager.ForRecoveryCommand(globalOptions, expectedBusSerial);
             var effectiveLun = manager.IsDirectMode ? 0u : lun;
             if (manager.IsDirectMode && lun != 0)
             {

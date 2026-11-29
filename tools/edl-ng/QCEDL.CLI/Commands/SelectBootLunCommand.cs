@@ -2,7 +2,6 @@ using System.CommandLine;
 using QCEDL.CLI.Core;
 using QCEDL.CLI.Helpers;
 using Qualcomm.EmergencyDownload.Layers.APSS.Firehose;
-using Qualcomm.EmergencyDownload.Layers.APSS.Firehose.Xml.Elements;
 
 namespace QCEDL.CLI.Commands;
 
@@ -21,16 +20,11 @@ internal static class SelectBootLunCommand
     {
         return CommandExecutor.RunAsync("select-boot-lun", async () =>
         {
-            if (!OperatingSystem.IsWindows() || options.HostDevAsTarget != null || options.RadxaWosPlatform
-                || options.MemoryType != StorageType.Ufs || options.Slot != 0)
-            {
-                throw new NotSupportedException("Boot unit selection requires the Windows UFS Firehose transport.");
-            }
-            if (unit is not (1 or 2) || serial.Length != 8 || !serial.All(Uri.IsHexDigit))
+            if (unit is not (1 or 2) || string.IsNullOrEmpty(serial))
             {
                 throw new ArgumentException("Invalid UFS boot unit or expected device serial.");
             }
-            using var manager = new EdlManager(options, serial);
+            using var manager = EdlManager.ForRecoveryCommand(options, serial);
             await manager.EnsureFirehoseModeAsync();
             var state = manager.Firehose.SelectBootUnit(unit) switch
             {
