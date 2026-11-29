@@ -168,8 +168,17 @@ public static class BootSlotControl
 
         var block = new byte[ControlSize];
         Array.Copy(completeMisc, ControlOffset, block, 0, ControlSize);
-        string controlSha256 = Sha256Hex(block);
+        var fields = DecodeControlBlock(block, allowExhaustedSelected);
+        return new BootSlotControlFacts(
+            fields.Slot, Sha256Hex(block), fields.Crc32, fields.MergeStatus,
+            new VerifiedEdlFile(normalizedPath, completeMisc.Length, observedSha), fields.NeedsBootloaderAttention);
+    }
 
+    // The caller has already verified the capture containing this exact 32-byte block.
+    internal static (string Slot, uint Crc32, byte MergeStatus, bool NeedsBootloaderAttention)
+        DecodeControlBlock(byte[] block, bool allowExhaustedSelected = false)
+    {
+        if (block.Length != ControlSize) throw Invalid("incorrect boot-control block length");
         // slot_suffix[0..3]: require the literal NUL-terminated _a/_b; byte 3 is reserved and may
         // hold garbage. No substring search and no fallback to a uniquely bootable slot.
         bool isA = block[0] == (byte)'_' && block[1] == (byte)'a' && block[2] == 0x00;
@@ -257,13 +266,7 @@ public static class BootSlotControl
                 $"{otherSlot.Priority} than suffix-selected {rawSuffix} priority {selectedSlot.Priority}");
         }
 
-        return new BootSlotControlFacts(
-            currentSlot,
-            controlSha256,
-            storedCrc,
-            mergeStatus,
-            new VerifiedEdlFile(normalizedPath, completeMisc.Length, observedSha),
-            needsBootloaderAttention);
+        return (currentSlot, storedCrc, mergeStatus, needsBootloaderAttention);
     }
 
     /// <summary>Reads the whole capture into one buffer, refusing claims that do not match the stream.</summary>

@@ -170,6 +170,8 @@ public partial class MainWindow
 
         GlobalBrowseBackupButton.IsEnabled = !busy && !frozen && !writesAttempted;
         GlobalBrowseRestoreButton.IsEnabled = !busy && !frozen && !writesAttempted;
+        GlobalBrowseLegacyButton.IsEnabled = GlobalBrowseRestoreButton.IsEnabled;
+        GlobalCustomSelection.IsEnabled = GlobalBrowseBackupButton.IsEnabled;
 
         var proof = _globalEdlClient?.HasInitialSaharaProof == true;
         var idleConnect = _globalEdlClient is null && !_globalEntryAttempted;
@@ -227,7 +229,7 @@ public partial class MainWindow
             return;
         }
 
-        if (!string.IsNullOrWhiteSpace(_globalRestoreSource)
+        if (Directory.Exists(_globalRestoreSource)
             && !IsGlobalOutputOutsideSource(chosen, _globalRestoreSource!))
         {
             SetText(GlobalProgressStatusText, "Dynamic.Global.Error.OutputInsideRestoreSource");
@@ -237,7 +239,9 @@ public partial class MainWindow
         InvalidateGlobalRestorePreparation();
         _globalOutputParent = chosen;
         GlobalBackupDirectoryBox.Text = chosen;
-        SetText(GlobalProgressStatusText, "Dynamic.Global.Status.OutputSelected");
+        ShowGlobalOutputSpace(GlobalEdlBackup.GetDestinationFreeBytes(chosen));
+        SetText(GlobalProgressStatusText, GlobalEdlBackup.HasFat32PackageLimit(chosen)
+            ? "Dynamic.Global.Status.OutputFat32Limit" : "Dynamic.Global.Status.OutputSelected");
         RefreshGlobalRecoveryActions();
     }
 
@@ -250,7 +254,32 @@ public partial class MainWindow
             return;
         }
 
-        var chosen = await PickExistingDirectoryAsync("Dynamic.Global.Dialog.PickRestore");
+        string? chosen;
+        if (ReferenceEquals(sender, GlobalBrowseLegacyButton))
+        {
+            chosen = await PickExistingDirectoryAsync("Dynamic.Global.Dialog.PickLegacy");
+        }
+        else
+        {
+            var filter = T("Dynamic.Global.Dialog.BackupFilter").Split('|');
+            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = T("Dynamic.Global.Dialog.PickRestore"),
+                AllowMultiple = false,
+                FileTypeFilter = new[]
+                {
+                    new FilePickerFileType(filter[0])
+                    {
+                        Patterns = new[] { filter[1] }, AppleUniformTypeIdentifiers = new[] { "public.zip-archive" },
+                    },
+                    new FilePickerFileType(filter[2])
+                    {
+                        Patterns = new[] { filter[3] }, AppleUniformTypeIdentifiers = new[] { "public.data" },
+                    },
+                },
+            });
+            chosen = files.Count == 1 ? files[0].TryGetLocalPath() : null;
+        }
         if (chosen is null)
         {
             return;
@@ -314,6 +343,8 @@ public partial class MainWindow
         _globalRestorePlan = null;
         _globalRestoreSet?.Dispose();
         _globalRestoreSet = null;
+        GlobalPartialDetails.IsVisible = false;
+        GlobalPartialChunks.ItemsSource = null;
         _globalRestoreWriteAttempted = false;
         _globalRestoreSucceeded = false;
     }
@@ -433,6 +464,14 @@ public partial class MainWindow
             return;
         }
 
+        if (progress.Capture is { EstimatedRawBytes: > 0 } capture)
+        {
+            SetText(GlobalCaptureSizeText, "Dynamic.Global.Choice.CaptureSizes",
+                FormatGlobalBytes(capture.EstimatedRawBytes), FormatGlobalBytes(capture.ReadBytes),
+                FormatGlobalBytes(capture.PackageBytes),
+                capture.AvailableBytes is long free ? FormatGlobalBytes(free) : M("Dynamic.Global.Progress.UnknownTotal"));
+            GlobalCaptureSizeText.IsVisible = true;
+        }
         var stageMessage = M("Dynamic.Global.Stage." + NormalizeGlobalStage(progress.Stage));
         var stageChanged = !string.Equals(_globalProgressStage, progress.Stage, StringComparison.Ordinal);
         var now = DateTime.UtcNow;
@@ -496,6 +535,9 @@ public partial class MainWindow
         "readback-partition" => "ReadbackPartition",
         "write-gpt" => "WriteGpt",
         "readback-gpt" => "ReadbackGpt",
+        "select-boot-lun" => "SelectBootLun",
+        "boot-lun-accepted" => "BootLunAccepted",
+        "boot-lun-verified" => "BootLunVerified",
         "initialize-android" => "InitializeAndroid",
         "completed" => "Completed",
         _ => "Unknown",
@@ -620,9 +662,14 @@ public partial class MainWindow
                         SetText(GlobalProgressStatusText, "Dynamic.Global.Status.VerifyingRestoreSource");
                         var source = _globalRestoreSource!;
                         var openProgress = new Progress<GlobalEdlProgress>(RenderGlobalProgress);
-                        _globalRestoreSet = await Task.Run(() => GlobalEdlBackup.OpenAsync(source, openProgress, token), token);
+                        if (!await ReadGlobalRestoreSourceAsync(source, openProgress, token)) return;
                     }
 
+                    if (_globalRestoreSet is { CanRestoreAndroid: false } archiveOnly)
+                    {
+                        ShowGlobalArchiveLimitations(archiveOnly);
+                        return;
+                    }
                     var verifiedIdentity = _globalRestoreSet?.Identity;
                     if (verifiedIdentity is not null)
                     {
@@ -966,7 +1013,17 @@ public partial class MainWindow
             {
                 SetText(GlobalProgressStatusText, "Dynamic.Global.Status.BackupRunning");
                 var progress = new Progress<GlobalEdlProgress>(RenderGlobalProgress);
-                var set = await Task.Run(() => GlobalEdlBackup.CreateAsync(client, parent, progress, token), token);
+                GlobalCaptureDetails.IsVisible = false;
+                GlobalCaptureSizeText.IsVisible = false;
+                SetText(GlobalBackupSummaryText, "Dynamic.Global.NoBackup");
+                bool customize = GlobalCustomSelection.IsChecked == true;
+                IReadOnlyList<GlobalEdlPartitionChoice> choices = Array.Empty<GlobalEdlPartitionChoice>();
+                var set = await Task.Run(() => GlobalEdlBackup.CreateAsync(client, parent, progress, token,
+                    selectPartitions: (partitions, cancellation) =>
+                    {
+                        choices = partitions;
+                        return ChooseGlobalPartitionsAsync(partitions, customize, cancellation);
+                    }), token);
                 MarkGlobalProgressComplete();
                 try
                 {
@@ -976,9 +1033,13 @@ public partial class MainWindow
                         set.DirectoryPath,
                         set.PartitionCount,
                         FormatGlobalBytes(set.RawBytes),
-                        FormatGlobalBytes(set.CompressedBytes));
+                        FormatGlobalBytes(new FileInfo(set.DirectoryPath).Length));
                     AppendGlobalLog(M("Dynamic.Global.Log.BackupComplete", set.PartitionCount, FormatGlobalBytes(set.RawBytes)));
-                    SetText(GlobalProgressStatusText, "Dynamic.Global.Status.BackupComplete");
+                    ShowGlobalBackupDetails(set, choices);
+                    SetText(GlobalEligibilityText, set.CanRestoreAndroid
+                        ? "Dynamic.Global.Choice.Eligible" : "Dynamic.Global.Choice.Ineligible");
+                    SetText(GlobalProgressStatusText, set.CanRestoreAndroid
+                        ? "Dynamic.Global.Status.BackupComplete" : "Dynamic.Global.Choice.Restricted");
                 }
                 finally
                 {
@@ -988,32 +1049,10 @@ public partial class MainWindow
             }
             catch (Exception exception) when (exception is not OperationCanceledException and not OutOfMemoryException)
             {
-                SetText(GlobalProgressStatusText, GlobalBackupFailureMessage(exception));
+                SetText(GlobalProgressStatusText, "Dynamic.Global.Status.BackupFailed", exception);
                 AppendGlobalLog(M("Dynamic.Global.Log.BackupFailed", exception.ToString()));
             }
         });
-    }
-
-    private static UiMessage GlobalBackupFailureMessage(Exception exception)
-    {
-        var message = exception.Message ?? string.Empty;
-        const string virtualAbPrefix = "global-backup-android-update-unconfirmed:";
-        const string linuxSuffix = "; this is not the original Android layout.";
-
-        if (message.StartsWith(virtualAbPrefix, StringComparison.Ordinal))
-        {
-            return M("Dynamic.Global.Error.AndroidUpdateUnconfirmed");
-        }
-
-        var linuxPartitionName = message.StartsWith("LUN", StringComparison.Ordinal)
-            && message.Contains(" carries the Linux partition name '", StringComparison.Ordinal)
-            && message.EndsWith(linuxSuffix, StringComparison.Ordinal);
-        var linuxTypeGuid = message.StartsWith("Partition '", StringComparison.Ordinal)
-            && message.Contains(" uses the Linux type GUID ", StringComparison.Ordinal)
-            && message.EndsWith(linuxSuffix, StringComparison.Ordinal);
-        return linuxPartitionName || linuxTypeGuid
-            ? M("Dynamic.Global.Error.LinuxAlreadyInstalled")
-            : M("Dynamic.Global.Status.BackupFailed", exception);
     }
 
     // ================================================================ read-only restore preparation
@@ -1043,12 +1082,12 @@ public partial class MainWindow
         {
             try
             {
-                InvalidateGlobalRestorePreparation();
+                DisposeGlobalRestorePlanOnly();
                 var progress = new Progress<GlobalEdlProgress>(RenderGlobalProgress);
 
                 // Operation records live under the app work root, never inside the chosen backup source.
                 var recordsParent = Path.Combine(MacCacheRoot, "records");
-                if (!IsGlobalOutputOutsideSource(recordsParent, source))
+                if (Directory.Exists(source) && !IsGlobalOutputOutsideSource(recordsParent, source))
                 {
                     throw BuildGlobalRecoveryError(M("Dynamic.Global.Error.RestoreRecordsInsideSource"));
                 }
@@ -1059,8 +1098,8 @@ public partial class MainWindow
                 }
 
                 SetText(GlobalProgressStatusText, "Dynamic.Global.Status.VerifyingRestoreSource");
-                var set = await Task.Run(() => GlobalEdlBackup.OpenAsync(source, progress, token), token);
-                _globalRestoreSet = set;
+                if (!await ReadGlobalRestoreSourceAsync(source, progress, token)) return;
+                var set = _globalRestoreSet!;
                 var identity = set.Identity;
 
                 // Models whose restore write route is still closed (TB710FU) stop before any connection.
@@ -1109,7 +1148,8 @@ public partial class MainWindow
                     plan.RegionCount,
                     FormatGlobalBytes(plan.WriteBytes),
                     FormatGlobalGiB(plan.AndroidBytes),
-                    plan.EvidenceDirectory);
+                    plan.EvidenceDirectory,
+                    plan.TargetSlot.ToUpperInvariant(), plan.TargetBootLun, source);
                 AppendGlobalLog(M("Dynamic.Global.Log.RestorePrepared", plan.RegionCount, FormatGlobalBytes(plan.WriteBytes)));
                 SetText(GlobalProgressStatusText, "Dynamic.Global.Status.RestorePrepared");
             }
@@ -1150,7 +1190,8 @@ public partial class MainWindow
                     FormatGlobalBytes(plan.WriteBytes),
                     FormatGlobalGiB(plan.AndroidBytes),
                     plan.EvidenceDirectory,
-                    FormatGlobalPowerForDialog()),
+                    FormatGlobalPowerForDialog(),
+                    plan.TargetSlot.ToUpperInvariant(), plan.TargetBootLun, _globalRestoreSource),
                 T("Dynamic.Mac.Dialog.Yes"),
                 T("Dynamic.Mac.Dialog.No")))
         {
@@ -1184,7 +1225,10 @@ public partial class MainWindow
                             plan.Identity.BusSerialHex,
                             plan.RegionCount,
                             FormatGlobalBytes(plan.WriteBytes),
-                            plan.EvidenceDirectory);
+                            plan.EvidenceDirectory,
+                            M(result.BootLunReadbackVerified ? "Dynamic.Global.Restore.BootUnitVerified"
+                                : "Dynamic.Global.Restore.BootUnitAccepted", plan.TargetSlot.ToUpperInvariant(),
+                                plan.TargetBootLun));
                         AppendGlobalLog(M("Dynamic.Global.Log.RestoreSucceeded", result.VerifiedRegions.Count, plan.EvidenceDirectory));
                         SetText(GlobalProgressStatusText, "Dynamic.Global.Status.RestoreSucceeded");
                         return;
@@ -1192,7 +1236,7 @@ public partial class MainWindow
 
                     if (result.AnyWriteStarted)
                     {
-                        MarkGlobalRestoreUncertain(result.Error);
+                        MarkGlobalRestoreUncertain(result.Error, result);
                         return;
                     }
 
@@ -1223,13 +1267,65 @@ public partial class MainWindow
         }
     }
 
-    private void MarkGlobalRestoreUncertain(string? detail)
+    private async Task<bool> ReadGlobalRestoreSourceAsync(string path, IProgress<GlobalEdlProgress>? progress,
+        CancellationToken token)
+    {
+        if (_globalRestoreSet is null)
+        {
+            var interrupted = await Task.Run(() => GlobalEdlBackup.TryInspectPartialAsync(path, token), token);
+            if (interrupted is not null)
+            {
+                GlobalPartialChunks.ItemsSource = interrupted.Chunks.Select(chunk => chunk.FileName);
+                GlobalPartialDetails.IsVisible = true;
+                SetText(GlobalRestoreSummaryText, "Dynamic.Global.Restore.Interrupted",
+                    interrupted.Chunks.Count, FormatGlobalBytes(interrupted.RawBytes));
+                SetText(GlobalProgressStatusText, "Dynamic.Global.Restore.Interrupted",
+                    interrupted.Chunks.Count, FormatGlobalBytes(interrupted.RawBytes));
+                return false;
+            }
+
+            _globalRestoreSet = await Task.Run(() => GlobalEdlBackup.OpenAsync(path, progress, token), token);
+        }
+
+        if (_globalRestoreSet.CanRestoreAndroid)
+            return true;
+        ShowGlobalArchiveLimitations(_globalRestoreSet);
+        return false;
+    }
+
+    private void ShowGlobalArchiveLimitations(GlobalEdlBackupSet set)
+    {
+        UiMessage reasons = set.RestoreLimitations
+            .Select(code => M(GlobalRestoreLimitationKey(code))).Aggregate((first, next) => M("Dynamic.Environment.LogJoin", first, next));
+        SetText(GlobalRestoreSummaryText, "Dynamic.Global.Restore.ArchiveOnly", reasons);
+        SetText(GlobalProgressStatusText, "Dynamic.Global.Restore.ArchiveOnly", reasons);
+    }
+
+    private void MarkGlobalRestoreUncertain(string? detail, GlobalEdlRestoreResult? result = null)
     {
         _globalRestoreUncertain = true;
         _globalRestoreWriteAttempted = true;
         object text = string.IsNullOrWhiteSpace(detail) ? M("Dynamic.Global.Error.Unknown") : detail!;
         AppendGlobalLog(M("Dynamic.Global.Log.RestoreUncertain", text));
-        SetText(GlobalProgressStatusText, "Dynamic.Global.Status.RestoreUncertain", text);
+        if (result?.FailedStage is string stage)
+        {
+            UiMessage state = M(result.InitializationQueued switch
+            {
+                true => "Dynamic.Global.Restore.InitVerified",
+                false => "Dynamic.Global.Restore.InitNotSent",
+                null => "Dynamic.Global.Restore.InitUnconfirmed",
+            });
+            UiMessage summary = M("Dynamic.Global.Restore.Partial",
+                M("Dynamic.Global.Stage." + NormalizeGlobalStage(stage)), result.VerifiedRegions.Count, state);
+            if (UiText.GlobalRestoreExecutionFailure("Dynamic.Global.Status.RestoreUncertain", detail) is { } cause)
+                SetText(GlobalProgressStatusText, "Dynamic.Global.Restore.PartialWithCause", cause, summary);
+            else
+                SetText(GlobalProgressStatusText, summary);
+        }
+        else
+        {
+            SetText(GlobalProgressStatusText, "Dynamic.Global.Status.RestoreUncertain", text);
+        }
         // The old Sahara proof no longer describes the device: show the unverified state right away.
         RenderGlobalConnection();
     }
@@ -1315,6 +1411,8 @@ public partial class MainWindow
         _globalRestorePlan = null;
         _globalRestoreSet?.Dispose();
         _globalRestoreSet = null;
+        GlobalPartialDetails.IsVisible = false;
+        GlobalPartialChunks.ItemsSource = null;
         _globalResetAttempted = false;
         _globalResetUnknown = false;
         _globalRestoreWriteAttempted = false;

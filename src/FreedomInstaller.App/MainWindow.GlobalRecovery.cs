@@ -1,6 +1,7 @@
 using System;
 using System.ComponentModel;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
@@ -59,7 +60,7 @@ public partial class MainWindow
     /// <summary>用户显式选择的输出父目录（备份目录也作为还原证据父目录）。</summary>
     private string? _globalOutputParent;
 
-    /// <summary>用户显式选择的已有备份目录（还原来源）。</summary>
+    /// <summary>用户选择的还原来源，可以是备份包或旧版备份目录。</summary>
     private string? _globalRestoreSource;
 
     /// <summary>本地完整校验通过、可用于准备的备份集；只在未连接或准备阶段持有。</summary>
@@ -369,6 +370,7 @@ public partial class MainWindow
         if (GlobalBrowseRestoreButton is not null)
         {
             GlobalBrowseRestoreButton.IsEnabled = canPickOutput;
+            GlobalBrowseLegacyButton.IsEnabled = canPickOutput;
         }
 
         bool proof = _globalEdlClient?.HasInitialSaharaProof == true;
@@ -496,7 +498,7 @@ public partial class MainWindow
             return;
         }
 
-        if (!string.IsNullOrWhiteSpace(_globalRestoreSource)
+        if (Directory.Exists(_globalRestoreSource)
             && !IsInternalInstallBackupParentOutsideExisting(chosen, _globalRestoreSource!))
         {
             SetText(GlobalProgressStatusText, "Dynamic.Global.Error.OutputInsideRestoreSource");
@@ -507,7 +509,10 @@ public partial class MainWindow
         InvalidateGlobalRestorePreparation();
         _globalOutputParent = chosen;
         GlobalBackupDirectoryBox.Text = chosen;
-        SetText(GlobalProgressStatusText, "Dynamic.Global.Status.OutputSelected");
+        ShowGlobalOutputSpace(GlobalEdlBackup.GetDestinationFreeBytes(chosen));
+        SetText(GlobalProgressStatusText, GlobalEdlBackup.HasFat32PackageLimit(chosen)
+            ? "Dynamic.Global.Status.OutputFat32Limit"
+            : "Dynamic.Global.Status.OutputSelected");
         RefreshGlobalRecoveryActions();
     }
 
@@ -526,7 +531,24 @@ public partial class MainWindow
             return;
         }
 
-        string? chosen = PickExistingDirectory(_globalRestoreSource, "Dynamic.Global.Dialog.PickRestore");
+        string? initial = Directory.Exists(_globalRestoreSource)
+            ? _globalRestoreSource : Path.GetDirectoryName(_globalRestoreSource);
+        string? chosen;
+        if (ReferenceEquals(sender, GlobalBrowseLegacyButton))
+        {
+            chosen = PickExistingDirectory(initial, "Dynamic.Global.Dialog.PickLegacy");
+        }
+        else
+        {
+            var dialog = new OpenFileDialog
+            {
+                Title = T("Dynamic.Global.Dialog.PickRestore"),
+                Filter = T("Dynamic.Global.Dialog.BackupFilter"),
+                InitialDirectory = initial ?? string.Empty,
+                CheckFileExists = true,
+            };
+            chosen = dialog.ShowDialog(this) == true ? dialog.FileName : null;
+        }
         if (chosen is null)
         {
             return;
@@ -579,6 +601,11 @@ public partial class MainWindow
         _globalRestorePlan = null;
         _globalRestoreSet?.Dispose();
         _globalRestoreSet = null;
+        if (GlobalPartialDetails is not null)
+        {
+            GlobalPartialDetails.Visibility = Visibility.Collapsed;
+            GlobalPartialChunks.ItemsSource = null;
+        }
         _globalRestoreWriteAttempted = false;
         _globalRestoreSucceeded = false;
     }
@@ -747,6 +774,15 @@ public partial class MainWindow
         _globalLastProgressAt = now;
         _globalProgressStage = progress.Stage;
 
+        if (progress.Capture is { EstimatedRawBytes: > 0 } capture)
+        {
+            SetText(GlobalCaptureSizeText, "Dynamic.Global.Choice.CaptureSizes",
+                FormatGlobalBytes(capture.EstimatedRawBytes), FormatGlobalBytes(capture.ReadBytes),
+                FormatGlobalBytes(capture.PackageBytes),
+                capture.AvailableBytes is long free ? FormatGlobalBytes(free) : M("Dynamic.Global.Progress.UnknownTotal"));
+            GlobalCaptureSizeText.Visibility = Visibility.Visible;
+        }
+
         object role = string.IsNullOrWhiteSpace(progress.Role)
             ? M("Dynamic.Global.Progress.NoRole")
             : progress.Role!;
@@ -811,6 +847,12 @@ public partial class MainWindow
                 return "WriteGpt";
             case "readback-gpt":
                 return "ReadbackGpt";
+            case "select-boot-lun":
+                return "SelectBootLun";
+            case "boot-lun-accepted":
+                return "BootLunAccepted";
+            case "boot-lun-verified":
+                return "BootLunVerified";
             case "initialize-android":
                 return "InitializeAndroid";
             case "completed":

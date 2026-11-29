@@ -129,7 +129,7 @@ internal sealed class FirehoseEraseRecordingTransport(params byte[][] responses)
 
     internal List<byte[]> Commands { get; } = [];
 
-    public TransportBackend Backend => TransportBackend.WindowsQud;
+    public TransportBackend Backend { get; init; } = TransportBackend.WindowsQud;
     public int TimeoutMilliseconds { get; set; } = 1000;
 
     public int Read(byte[] buffer, int offset, int count)

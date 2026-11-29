@@ -18,6 +18,8 @@ public sealed class LibUsbTransport : IQualcommTransport
 
     private bool _disposed;
     private UsbDevice? _device;
+    private UsbDeviceCollection? _boundCandidates;
+    private readonly bool _claimedInterface;
     private UsbEndpointReader? _reader;
     private UsbEndpointWriter? _writer;
     private int _timeoutMilliseconds = 1000;
@@ -25,6 +27,8 @@ public sealed class LibUsbTransport : IQualcommTransport
     public static UsbContext? Context { get; }
 
     public TransportBackend Backend => TransportBackend.LibUsb;
+
+    public string? VerifiedProduct { get; private set; }
 
     public int TimeoutMilliseconds
     {
@@ -49,7 +53,7 @@ public sealed class LibUsbTransport : IQualcommTransport
         }
     }
 
-    public LibUsbTransport(string deviceIdOrPath)
+    public LibUsbTransport(string deviceIdOrPath, string? expectedBusSerial = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(deviceIdOrPath);
 
@@ -58,10 +62,28 @@ public sealed class LibUsbTransport : IQualcommTransport
             var (vid, pid) = ExtractVidPid(deviceIdOrPath);
             LibraryLogger.Debug($"Searching LibUsb for VID=0x{vid:X4}, PID=0x{pid:X4}");
             var finder = new UsbDeviceFinder { Vid = vid, Pid = pid };
-            _device = Context?.Find(finder) as UsbDevice
-                ?? throw new IOException($"LibUsb device VID=0x{vid:X4}, PID=0x{pid:X4} was not found.");
+            if (expectedBusSerial is null)
+            {
+                _device = Context?.Find(finder) as UsbDevice
+                    ?? throw new IOException($"LibUsb device VID=0x{vid:X4}, PID=0x{pid:X4} was not found.");
+                _device.Open();
+            }
+            else
+            {
+                try
+                {
+                    var context = Context ?? throw new IOException("The libusb context is unavailable.");
+                    _boundCandidates = context.FindAll(finder);
+                    _device = LibUsbDeviceBinding.OpenSingle(_boundCandidates.Cast<UsbDevice>(),
+                        device => device.Open(), device => VerifiedProduct = device.Info.Product,
+                        device => device.Close(), expectedBusSerial);
+                }
+                catch (Exception ex)
+                {
+                    throw new IOException("restore-device-identity-unconfirmed: Could not verify the recovery tablet on the open USB handle.", ex);
+                }
+            }
 
-            _device.Open();
             if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
             {
                 _device.SetConfiguration(1);
@@ -75,6 +97,7 @@ public sealed class LibUsbTransport : IQualcommTransport
             }
 
             _ = _device.ClaimInterface(interfaceNumber);
+            _claimedInterface = true;
             _reader = _device.OpenEndpointReader(ReadEndpointID.Ep01);
             _writer = _device.OpenEndpointWriter(WriteEndpointID.Ep01);
             if (_reader is null || _writer is null)
@@ -153,22 +176,28 @@ public sealed class LibUsbTransport : IQualcommTransport
 
         try
         {
-            if (_device is not null)
+            if (_claimedInterface)
             {
-                try
-                {
-                    _ = _device.ReleaseInterface(0);
-                }
-                catch (Exception ex)
-                {
-                    LibraryLogger.Warning($"Failed to release LibUsb interface: {ex.Message}");
-                }
-
-                _device.Close();
+                _ = _device!.ReleaseInterface(0);
             }
+        }
+        catch (Exception ex)
+        {
+            LibraryLogger.Warning($"Failed to release LibUsb interface: {ex.Message}");
         }
         finally
         {
+            // FindAll owns its selected device until the transport closes it.
+            if (_boundCandidates is not null)
+            {
+                _boundCandidates.Dispose();
+                _boundCandidates = null;
+            }
+            else
+            {
+                _device?.Dispose();
+            }
+
             _reader = null;
             _writer = null;
             _device = null;

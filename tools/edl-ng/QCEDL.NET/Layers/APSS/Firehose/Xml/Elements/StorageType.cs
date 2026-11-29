@@ -15,3 +15,11 @@ public enum StorageType
     [XmlEnum(Name = "NVMe")]
     Nvme
 }
+
+public static class FirehoseStorageTypeResolution
+{
+    public static StorageType WithFirehoseDefault(this StorageType? storageType)
+    {
+        return storageType ?? StorageType.Ufs;
+    }
+}

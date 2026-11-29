@@ -17,6 +17,8 @@ namespace QCEDL.CLI.Core;
 
 internal sealed partial class EdlManager(GlobalOptionsBinder globalOptions, string? expectedBusSerial = null) : IDisposable
 {
+    private UsbDeviceInfo? _boundQudDevice;
+    private bool BindRecoveryUsbHandle { get; init; }
     private string? _devicePath;
     private Guid? _deviceGuid;
     private IQualcommTransport? _transport;
@@ -516,6 +518,14 @@ internal sealed partial class EdlManager(GlobalOptionsBinder globalOptions, stri
     private bool FindDevice(int[]? requestedPids = null)
     {
         Logging.Log("Searching for Qualcomm EDL device...", LogLevel.Trace);
+        if (OperatingSystem.IsMacOS() && BindRecoveryUsbHandle)
+        {
+            // The bound transport enumerates and opens the actual 9008 handle in a single operation.
+            _devicePath = $"usb:vid_{DefaultVid:X4},pid_9008";
+            _deviceGuid = WinUsbGuid;
+            return true;
+        }
+
         var pidsToFind = requestedPids ??
             (globalOptions.Pid.HasValue ? [globalOptions.Pid.Value] : DefaultPids);
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux) || RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
@@ -537,6 +547,29 @@ internal sealed partial class EdlManager(GlobalOptionsBinder globalOptions, stri
         return false;
     }
 
+    internal static EdlManager ForRecoveryCommand(GlobalOptionsBinder options, string? expectedSerial)
+    {
+        if (expectedSerial is not null)
+        {
+            if ((!OperatingSystem.IsWindows() && !OperatingSystem.IsMacOS()) ||
+                options.HostDevAsTarget is not null || options.RadxaWosPlatform ||
+                options.MemoryType.WithFirehoseDefault() != StorageType.Ufs || options.Slot != 0)
+            {
+                throw new NotSupportedException("Serial-bound recovery requires the Windows or macOS UFS Firehose transport.");
+            }
+            if (OperatingSystem.IsMacOS() && ((options.Vid ?? DefaultVid) != DefaultVid || options.Pid is not (null or 0x9008)))
+            {
+                throw new NotSupportedException("Serial-bound macOS recovery requires a Qualcomm 9008 device.");
+            }
+            if (expectedSerial.Length != 8 || !expectedSerial.All(Uri.IsHexDigit))
+            {
+                throw new ArgumentException("restore-device-identity-unconfirmed: The expected bus serial must be eight hexadecimal digits.", nameof(expectedSerial));
+            }
+        }
+
+        return new EdlManager(options, expectedSerial) { BindRecoveryUsbHandle = expectedSerial is not null };
+    }
+
     private IQualcommTransport OpenTransport()
     {
         if (string.IsNullOrEmpty(_devicePath) || !_deviceGuid.HasValue)
@@ -547,6 +580,22 @@ internal sealed partial class EdlManager(GlobalOptionsBinder globalOptions, stri
         var backend = _deviceGuid == ComPortGuid
             ? TransportBackend.WindowsQud
             : TransportBackend.LibUsb;
+        if (backend == TransportBackend.LibUsb && BindRecoveryUsbHandle && expectedBusSerial is not null)
+        {
+            var transport = new LibUsbTransport(_devicePath, expectedBusSerial);
+            Logging.Log($"Qualcomm EDL device selected: {_devicePath} on bus {transport.VerifiedProduct} (Interface: libusb)", LogLevel.Debug);
+            return transport;
+        }
+
+        if (backend == TransportBackend.WindowsQud && BindRecoveryUsbHandle && expectedBusSerial is not null)
+        {
+            var selected = _boundQudDevice ?? throw new IOException("restore-device-identity-unconfirmed: No bound QUD device was selected.");
+            return new WindowsQudTransport(selected, expectedBusSerial, () =>
+                FindDeviceWindows(globalOptions.Pid.HasValue ? [globalOptions.Pid.Value] : DefaultPids) && _boundQudDevice.HasValue
+                    ? _boundQudDevice.Value
+                    : throw new IOException("Could not identify the selected QUD device after opening its interface."));
+        }
+
         return QualcommTransportFactory.Open(_devicePath, backend);
     }
 
@@ -642,13 +691,16 @@ internal sealed partial class EdlManager(GlobalOptionsBinder globalOptions, stri
         var potentialDevices =
             new List<(string DevicePath, string BusName, Guid InterfaceGuid, int DevInst, string OpenPath)>();
         // Search by COMPortGuid
-        foreach (var (pathName, busName, devInst, portName) in UsbExtensions.GetDeviceInfos(ComPortGuid))
+        _boundQudDevice = null;
+        var comDevices = UsbExtensions.GetDeviceInfos(ComPortGuid, BindRecoveryUsbHandle);
+        foreach (var (pathName, busName, devInst, portName) in comDevices)
         {
             Logging.Log($"Found device via COMPortGuid: {pathName} on bus {busName} (DevInst: {devInst})", LogLevel.Debug);
-            if (pathName is not null && !string.IsNullOrEmpty(portName) &&
+            if (pathName is not null && (BindRecoveryUsbHandle || !string.IsNullOrEmpty(portName)) &&
                 IsQualcommEdlDevice(pathName, busName, pidsToFind))
             {
-                potentialDevices.Add((pathName, busName, ComPortGuid, devInst, $@"\\.\{portName}"));
+                potentialDevices.Add((pathName, busName, ComPortGuid, devInst,
+                    BindRecoveryUsbHandle ? pathName : $@"\\.\{portName}"));
             }
         }
         // Search by WinUSBGuid
@@ -730,6 +782,11 @@ internal sealed partial class EdlManager(GlobalOptionsBinder globalOptions, stri
 
         _devicePath = finalOpenPath;
         _deviceGuid = finalInterfaceGuid;
+        if (BindRecoveryUsbHandle && finalInterfaceGuid == ComPortGuid)
+        {
+            _boundQudDevice = comDevices.Single(device => device.DevInst == finalDevInst &&
+                string.Equals(device.PathName, finalDevicePath, StringComparison.OrdinalIgnoreCase));
+        }
 
         Logging.Log($"Found device: {_devicePath}");
         Logging.Log($"  Interface: {(_deviceGuid == ComPortGuid ? "Serial Port" : "libusb via WinUSB")}");
@@ -1049,7 +1106,7 @@ internal sealed partial class EdlManager(GlobalOptionsBinder globalOptions, stri
         {
             Logging.Log("Sending Firehose configure command...");
 
-            var storage = globalOptions.MemoryType ?? StorageType.Ufs;
+            var storage = globalOptions.MemoryType.WithFirehoseDefault();
             var maxPayload = globalOptions.MaxPayloadSize ?? 1048576;
 
             var success = await Task.Run(() => _firehoseClient.Configure(storage));
@@ -1118,7 +1175,7 @@ internal sealed partial class EdlManager(GlobalOptionsBinder globalOptions, stri
             await ConfigureFirehoseAsync();
         }
 
-        var storageType = globalOptions.MemoryType ?? StorageType.Ufs;
+        var storageType = globalOptions.MemoryType.WithFirehoseDefault();
         Root? storageInfo = null;
         try
         {
@@ -1561,7 +1618,7 @@ internal sealed partial class EdlManager(GlobalOptionsBinder globalOptions, stri
             }
         }
 
-        private StorageType CurrentStorageType => owner.GlobalOptions.MemoryType ?? StorageType.Ufs;
+        private StorageType CurrentStorageType => owner.GlobalOptions.MemoryType.WithFirehoseDefault();
 
         private uint DetermineSectorSize(Root? storageInfo, bool logFallback)
         {

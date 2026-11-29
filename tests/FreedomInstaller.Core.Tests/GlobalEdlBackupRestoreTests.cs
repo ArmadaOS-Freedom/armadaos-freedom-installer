@@ -17,7 +17,7 @@ namespace FreedomInstaller.Core.Tests;
 /// process boundary (scripted EDL CLI) and endpoint discovery; the real EdlClient, GlobalEdlBackup and
 /// GlobalEdlRestore run against a synthetic, in-memory six-LUN device.
 /// </summary>
-public sealed class GlobalEdlBackupRestoreTests :
+public sealed partial class GlobalEdlBackupRestoreTests :
     IClassFixture<EdlClientToolchainFixture>,
     IClassFixture<Gen5EdlToolchainFixture>
 {
@@ -53,11 +53,13 @@ public sealed class GlobalEdlBackupRestoreTests :
         Assert.True(set.RawBytes > 0);
         Assert.True(set.RawBytes > set.CompressedBytes, "the deterministic filler must compress");
 
-        string dir = set.DirectoryPath, manifestPath = set.ManifestPath, identity = set.Identity.ToString()!;
+        string archivePath = set.DirectoryPath, identity = set.Identity.ToString()!;
+        Assert.Equal(archivePath, Assert.Single(Directory.GetFileSystemEntries(backupParent)));
+        Assert.Equal(".zip", Path.GetExtension(archivePath));
         long rawBytes = set.RawBytes, compressedBytes = set.CompressedBytes;
         int partitionCount = set.PartitionCount;
-        JsonObject manifest = ReadManifest(manifestPath);
-        Assert.Equal(2, manifest["schemaVersion"]!.GetValue<int>());
+        JsonObject manifest = ReadPackageManifest(archivePath);
+        Assert.Equal(3, manifest["schemaVersion"]!.GetValue<int>());
         HashSet<string> names = RegionNames(manifest);
         Assert.Equal(
             expected.OrderBy(n => n, StringComparer.Ordinal).ToArray(),
@@ -82,9 +84,21 @@ public sealed class GlobalEdlBackupRestoreTests :
                 Covered(backupRunner.Reads, device.LunOf(spec.Name), spec.StartSector, spec.SectorCount),
                 "backup read coverage is missing for " + spec.Name);
         }
-        AssertCompleteBackup(dir, manifest);
+        using (var zip = ZipFile.OpenRead(archivePath))
+        {
+            Assert.Equal(2 + Regions(manifest).Sum(r => Chunks(r).Count()), zip.Entries.Count);
+            foreach (JsonObject chunk in Regions(manifest).SelectMany(Chunks))
+            {
+                var entry = zip.GetEntry(chunk["fileName"]!.GetValue<string>());
+                Assert.NotNull(entry);
+                Assert.Equal(chunk["compressedBytes"]!.GetValue<long>(), entry.Length);
+                Assert.Equal(entry.Length, entry.CompressedLength);
+            }
+        }
         set.Dispose();
-        using var reopened = await GlobalEdlBackup.OpenAsync(dir);
+        string copied = Path.Combine(caseDir, "renamed.zip");
+        File.Move(archivePath, copied);
+        using var reopened = await GlobalEdlBackup.OpenAsync(copied);
         Assert.Equal(identity, reopened.Identity.ToString());
         Assert.Equal(rawBytes, reopened.RawBytes);
         Assert.Equal(compressedBytes, reopened.CompressedBytes); Assert.Equal(partitionCount, reopened.PartitionCount);
@@ -134,45 +148,41 @@ public sealed class GlobalEdlBackupRestoreTests :
     [InlineData("linux")]
     [InlineData("rootfs")]
     [InlineData("swap")]
-    public async Task Linux_layout_rejects_before_any_partition_payload_read(string linuxName)
+    public async Task Linux_layout_captures_Android_partitions_without_offering_stock_restore(string linuxName)
     {
         (GlobalEdlTestDevice device, string caseDir) = Case(gen5: false, linuxName: linuxName);
         (GlobalEdlTestRunner runner, _, EdlClient client) = NewClient(device, gen5: false);
         string parent = Path.Combine(caseDir, "backup");
         Directory.CreateDirectory(parent);
-        await ThrowsRealAsync<Exception>(() => GlobalEdlBackup.CreateAsync(client, parent));
-        AssertOnlyGptReads(runner, device);
+        using var set = await GlobalEdlBackup.CreateAsync(client, parent);
+        Assert.False(set.CanRestoreAndroid);
+        Assert.Contains("non-stock-layout", set.RestoreLimitations);
+        Assert.Contains(set.CaptureIssues, issue => issue.Code == "not-selected");
+        Assert.Contains("super", RegionNames(ReadPackageManifest(set.DirectoryPath)));
+        int probes = runner.Commands.Count;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => GlobalEdlRestore.PrepareAsync(client, set, parent));
+        Assert.Equal(probes, runner.Commands.Count);
         Assert.Empty(runner.Writes);
         Assert.Equal(0, runner.ResetCount);
-        foreach (string manifestFile in Directory.GetFiles(caseDir, "manifest.json", SearchOption.AllDirectories))
-        {
-            JsonObject partial = ReadManifest(manifestFile);
-            string? state = partial["state"]?.GetValue<string>();
-            Assert.False(
-                string.Equals(state, "complete", StringComparison.OrdinalIgnoreCase),
-                "a rejected backup must not leave a complete manifest");
-        }
     }
 
     [Fact]
-    public async Task Linux_root_type_only_partition_rejects_before_any_partition_payload_read()
+    public async Task Linux_root_type_only_partition_is_optional_and_prevents_stock_restore()
     {
         (GlobalEdlTestDevice device, string caseDir) = Case(gen5: false, linuxTypeOnly: true);
         (GlobalEdlTestRunner runner, _, EdlClient client) = NewClient(device, gen5: false);
         string parent = Path.Combine(caseDir, "backup");
         Directory.CreateDirectory(parent);
-        await ThrowsRealAsync<Exception>(() => GlobalEdlBackup.CreateAsync(client, parent));
-        AssertOnlyGptReads(runner, device);
+        using var set = await GlobalEdlBackup.CreateAsync(client, parent);
+        Assert.False(set.CanRestoreAndroid);
+        Assert.Contains("non-stock-layout", set.RestoreLimitations);
+        Assert.Contains(set.CaptureIssues, issue => issue.Code == "not-selected");
+        Assert.Contains("super", RegionNames(ReadPackageManifest(set.DirectoryPath)));
+        int probes = runner.Commands.Count;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => GlobalEdlRestore.PrepareAsync(client, set, parent));
+        Assert.Equal(probes, runner.Commands.Count);
         Assert.Empty(runner.Writes);
         Assert.Equal(0, runner.ResetCount);
-        foreach (string manifestFile in Directory.GetFiles(caseDir, "manifest.json", SearchOption.AllDirectories))
-        {
-            JsonObject partial = ReadManifest(manifestFile);
-            string? state = partial["state"]?.GetValue<string>();
-            Assert.False(
-                string.Equals(state, "complete", StringComparison.OrdinalIgnoreCase),
-                "a rejected backup must not leave a complete manifest");
-        }
     }
 
     [Fact]
@@ -305,8 +315,13 @@ public sealed class GlobalEdlBackupRestoreTests :
             });
         }
 
+        string renamed = Path.Combine(caseDir, "original-backup.zip.work");
+        Directory.Move(dir, renamed);
+        dir = renamed;
+        manifestPath = Path.Combine(dir, "manifest.json");
         manifest["schemaVersion"] = 1;
         SaveManifest(dir, manifestPath, manifest);
+        Assert.Null(await GlobalEdlBackup.TryInspectPartialAsync(dir + Path.DirectorySeparatorChar));
         Assert.Equal(1, ReadManifest(manifestPath)["schemaVersion"]!.GetValue<int>());
         using (GlobalEdlBackupSet legacyOpened = await GlobalEdlBackup.OpenAsync(dir))
         {
@@ -503,7 +518,7 @@ public sealed class GlobalEdlBackupRestoreTests :
         Assert.Empty(runner.Writes);
         Assert.Equal(0, runner.ResetCount);
         Assert.Equal(device.ExpectedPartitionCount, set.PartitionCount);
-        Assert.Equal(device.ExpectedPartitionCount, RegionNames(ReadManifest(set.ManifestPath)).Count);
+        Assert.Equal(device.ExpectedPartitionCount, RegionNames(ReadPackageManifest(set.DirectoryPath)).Count);
         foreach (GlobalEdlTestIo read in runner.Reads)
         {
             Assert.False(
@@ -555,7 +570,7 @@ public sealed class GlobalEdlBackupRestoreTests :
     [InlineData(5)]
     [InlineData(6)]
     [InlineData(7)]
-    public async Task Create_refuses_unsafe_virtual_ab_before_system_payloads(int scenario)
+    public async Task Create_retains_snapshot_but_blocks_restore_when_Android_update_is_unconfirmed(int scenario)
     {
         (GlobalEdlTestDevice device, string caseDir) = Case(false, shortMisc: scenario == 7);
         GptPartitionSpec misc = device.Partition("misc");
@@ -577,27 +592,15 @@ public sealed class GlobalEdlBackupRestoreTests :
         (GlobalEdlTestRunner runner, _, EdlClient client) = NewClient(device, gen5: false);
         string parent = Path.Combine(caseDir, "backup");
         Directory.CreateDirectory(parent);
-        await ThrowsRealAsync<Exception>(() => GlobalEdlBackup.CreateAsync(client, parent));
+        using var set = await GlobalEdlBackup.CreateAsync(client, parent);
+        Assert.False(set.CanRestoreAndroid);
+        Assert.Contains("ota-state-unconfirmed", set.RestoreLimitations);
+        Assert.Contains("super", RegionNames(ReadPackageManifest(set.DirectoryPath)));
+        int probes = runner.Commands.Count;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => GlobalEdlRestore.PrepareAsync(client, set, parent));
+        Assert.Equal(probes, runner.Commands.Count);
         Assert.Empty(runner.Writes);
         Assert.Equal(0, runner.ResetCount);
-        foreach (GlobalEdlTestIo read in runner.Reads)
-        {
-            foreach (GptPartitionSpec spec in device.Partitions[read.Lun].Where(s => s.Name != "misc"))
-            {
-                Assert.False(
-                    Overlaps(read.StartSector, read.SectorCount, spec.StartSector, spec.SectorCount),
-                    "unsafe Virtual A/B must be rejected before any system payload read");
-            }
-        }
-
-        foreach (string manifestFile in Directory.GetFiles(caseDir, "manifest.json", SearchOption.AllDirectories))
-        {
-            JsonObject partial = ReadManifest(manifestFile);
-            string? state = partial["state"]?.GetValue<string>();
-            Assert.False(
-                string.Equals(state, "complete", StringComparison.OrdinalIgnoreCase),
-                "a rejected backup must not leave a complete manifest");
-        }
     }
 
     [Theory]
@@ -689,8 +692,17 @@ public sealed class GlobalEdlBackupRestoreTests :
         Directory.CreateDirectory(parent);
         GlobalEdlBackupSet set = await GlobalEdlBackup.CreateAsync(client, parent);
         Assert.NotNull(set);
-        (string dir, string manifestPath) = (set.DirectoryPath, set.ManifestPath);
+        string packagePath = set.DirectoryPath;
         set.Dispose();
+
+        // The directory corruption and compatibility cases below exercise the legacy format.
+        string dir = Path.Combine(caseDir, "old-backup");
+        ZipFile.ExtractToDirectory(packagePath, dir);
+        string manifestPath = Path.Combine(dir, "manifest.json");
+        JsonObject manifest = ReadManifest(manifestPath);
+        manifest["schemaVersion"] = 2;
+        manifest.Remove("captureIssues");
+        SaveManifest(dir, manifestPath, manifest);
         return (dir, manifestPath);
     }
 
@@ -811,17 +823,6 @@ public sealed class GlobalEdlBackupRestoreTests :
         }
     }
 
-    private static void AssertOnlyGptReads(GlobalEdlTestRunner runner, GlobalEdlTestDevice device)
-    {
-        foreach (GlobalEdlTestIo read in runner.Reads)
-        foreach (GptPartitionSpec spec in device.Partitions[read.Lun])
-        {
-            Assert.False(
-                Overlaps(read.StartSector, read.SectorCount, spec.StartSector, spec.SectorCount),
-                "a rejecting create must read only GPT windows, never partition payloads");
-        }
-    }
-
     private static void AssertRestoreWriteDiscipline(
         GlobalEdlTestRunner runner, GlobalEdlTestDevice device, GptPartitionSpec userdata, HashSet<string> expected)
     {
@@ -861,6 +862,13 @@ public sealed class GlobalEdlBackupRestoreTests :
         Assert.Equal(0, final.Lun);
         Assert.Equal(misc.StartSector, final.StartSector);
         Assert.Equal(1, final.SectorCount);
+    }
+
+    private static JsonObject ReadPackageManifest(string packagePath)
+    {
+        using ZipArchive zip = ZipFile.OpenRead(packagePath);
+        using Stream stream = zip.GetEntry("manifest.json")!.Open();
+        return JsonNode.Parse(stream)!.AsObject();
     }
 
     private static JsonObject ReadManifest(string path) => JsonNode.Parse(File.ReadAllText(path))!.AsObject();

@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
+using QCEDL.NET.USB;
 
 namespace Qualcomm.EmergencyDownload.Transport;
 
@@ -55,7 +56,14 @@ public sealed class WindowsQudTransport : IQualcommTransport
     {
     }
 
-    internal WindowsQudTransport(string path, IWindowsQudNativeApi nativeApi, bool enforcePlatform)
+    public WindowsQudTransport(UsbDeviceInfo selected, string expectedSerial, Func<UsbDeviceInfo> rediscover)
+        : this(selected.PathName!, WindowsQudNativeApi.Instance, true,
+            new QudRecoveryBinding(selected, expectedSerial, rediscover))
+    {
+    }
+
+    internal WindowsQudTransport(string path, IWindowsQudNativeApi nativeApi, bool enforcePlatform,
+        QudRecoveryBinding? binding = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         ArgumentNullException.ThrowIfNull(nativeApi);
@@ -72,11 +80,24 @@ public sealed class WindowsQudTransport : IQualcommTransport
         {
             _handle.Dispose();
             _handle = null;
-            throw CreateIOException($"CreateFile({path})", error);
+            var failure = CreateIOException($"CreateFile({path})", error);
+            throw binding is null ? failure : new IOException("restore-device-identity-unconfirmed: Could not open the selected QUD interface.", failure);
         }
 
         try
         {
+            if (binding is not null)
+            {
+                try
+                {
+                    binding.Verify(nativeApi.GetDeviceObjectName(_handle));
+                }
+                catch (Exception ex)
+                {
+                    throw new IOException("restore-device-identity-unconfirmed: Could not verify the recovery tablet on the open QUD handle.", ex);
+                }
+            }
+
             ConfigureHandle();
         }
         catch
@@ -249,6 +270,27 @@ public sealed class WindowsQudTransport : IQualcommTransport
     }
 }
 
+internal sealed record QudRecoveryBinding(UsbDeviceInfo Selected, string ExpectedSerial, Func<UsbDeviceInfo> Rediscover)
+{
+    internal void Verify(string openedName)
+    {
+        var current = Rediscover();
+        var samePdo = string.Equals(openedName, Selected.PhysicalDeviceObjectName, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(openedName, current.PhysicalDeviceObjectName, StringComparison.OrdinalIgnoreCase);
+        var sameInterfaceTarget = string.Equals(openedName, Selected.InterfaceTarget, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(openedName, current.InterfaceTarget, StringComparison.OrdinalIgnoreCase);
+        if (!openedName.StartsWith(@"\Device\", StringComparison.OrdinalIgnoreCase) ||
+            (!samePdo && !sameInterfaceTarget) ||
+            Selected.DevInst != current.DevInst ||
+            !string.Equals(Selected.PathName, current.PathName, StringComparison.OrdinalIgnoreCase) ||
+            !LibUsbDeviceBinding.MatchesExpectedSerial(Selected.BusName, ExpectedSerial) ||
+            !LibUsbDeviceBinding.MatchesExpectedSerial(current.BusName, ExpectedSerial))
+        {
+            throw new IOException("The open QUD device object, PnP interface, or bus serial did not match the selected tablet.");
+        }
+    }
+}
+
 [StructLayout(LayoutKind.Sequential)]
 internal struct CommTimeouts
 {
@@ -291,6 +333,8 @@ internal struct QudOverlapped
 
 internal interface IWindowsQudNativeApi
 {
+    string GetDeviceObjectName(SafeFileHandle handle);
+
     SafeFileHandle CreateFile(string path, uint desiredAccess, uint shareMode, uint creationDisposition,
         uint flagsAndAttributes, out int error);
 
@@ -325,6 +369,36 @@ internal sealed class WindowsQudNativeApi : IWindowsQudNativeApi
     private WindowsQudNativeApi()
     {
     }
+
+    public unsafe string GetDeviceObjectName(SafeFileHandle handle)
+    {
+        // ObjectNameInformation returns a native UNICODE_STRING followed by its string buffer.
+        const int bufferSize = 4096;
+        var buffer = stackalloc byte[bufferSize];
+        var status = NtQueryObject(handle, 1, (nint)buffer, bufferSize, out var length);
+        if (status != 0 || length < 2 * nint.Size || length > bufferSize)
+        {
+            throw new IOException($"Could not query the opened QUD device object (NTSTATUS 0x{status:X8}).");
+        }
+
+        var name = *(UnicodeString*)buffer;
+        var offset = name.Buffer - (nint)buffer;
+        return name.Length == 0 || (name.Length & 1) != 0 || offset < 2 * nint.Size || offset > length - name.Length
+            ? throw new IOException("Windows did not return a complete name for the opened QUD device object.")
+            : new string((char*)name.Buffer, 0, name.Length / sizeof(char));
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct UnicodeString
+    {
+        internal ushort Length;
+        internal ushort MaximumLength;
+        internal nint Buffer;
+    }
+
+    [DllImport("ntdll.dll", ExactSpelling = true)]
+    private static extern int NtQueryObject(SafeFileHandle handle, int informationClass, nint information,
+        int bufferLength, out int returnLength);
 
     public SafeFileHandle CreateFile(string path, uint desiredAccess, uint shareMode, uint creationDisposition,
         uint flagsAndAttributes, out int error)

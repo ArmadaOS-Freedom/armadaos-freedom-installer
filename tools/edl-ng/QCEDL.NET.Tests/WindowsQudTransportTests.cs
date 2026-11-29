@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
+using QCEDL.NET.USB;
 using Qualcomm.EmergencyDownload.Transport;
 
 namespace QCEDL.NET.Tests;
@@ -185,6 +186,91 @@ public sealed class WindowsQudTransportTests
         _ = Assert.Throws<PlatformNotSupportedException>(() => new WindowsQudTransport("COM1"));
     }
 
+    private static readonly UsbDeviceInfo RecoveryDevice = new(@"\\?\USB#VID_05C6&PID_9008#slot", "QUSB_BULK_SN:ABCD1234", 42, "COM5")
+    {
+        PhysicalDeviceObjectName = @"\Device\00000042",
+    };
+
+    [Fact]
+    public void BoundRestoreVerifiesTheActualHandleBeforeConfiguringIt()
+    {
+        var api = new FakeWindowsQudNativeApi { OpenedName = RecoveryDevice.PhysicalDeviceObjectName! };
+        var binding = new QudRecoveryBinding(RecoveryDevice, "abcd1234", () => RecoveryDevice);
+
+        using var transport = new WindowsQudTransport(RecoveryDevice.PathName!, api, false, binding);
+
+        Assert.Equal(RecoveryDevice.PathName, api.OpenedPath);
+        Assert.Same(api.OpenedHandle, api.QueriedHandle);
+        Assert.NotEmpty(api.Timeouts);
+        Assert.Empty(api.IoCalls);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void NamedDriverObjectMustStayBoundToTheExactPnpInterface(bool sameTarget)
+    {
+        var selected = RecoveryDevice with { InterfaceTarget = @"\Device\QCSER001" };
+        var current = selected with { InterfaceTarget = sameTarget ? selected.InterfaceTarget : @"\Device\QCSER002" };
+        var api = new FakeWindowsQudNativeApi { OpenedName = selected.InterfaceTarget! };
+        var binding = new QudRecoveryBinding(selected, "ABCD1234", () => current);
+        if (sameTarget)
+        {
+            using var verified = new WindowsQudTransport(selected.PathName!, api, false, binding);
+            Assert.NotEmpty(api.Timeouts);
+        }
+        else
+        {
+            _ = Assert.Throws<IOException>(() => new WindowsQudTransport(selected.PathName!, api, false, binding));
+            Assert.True(api.OpenedHandle!.IsClosed);
+            Assert.Empty(api.Timeouts);
+        }
+        Assert.Empty(api.IoCalls);
+    }
+
+    [Theory]
+    [InlineData("different handle")]
+    [InlineData("no handle name")]
+    [InlineData("changed PDO")]
+    [InlineData("missing PDO")]
+    [InlineData("changed instance")]
+    [InlineData("changed path")]
+    [InlineData("changed serial")]
+    [InlineData("ambiguous serial")]
+    [InlineData("missing interface")]
+    public void UnprovenQudHandleClosesBeforeConfigurationOrIo(string condition)
+    {
+        var api = new FakeWindowsQudNativeApi
+        {
+            OpenedName = condition switch
+            {
+                "different handle" => @"\Device\00000099",
+                "no handle name" => string.Empty,
+                _ => RecoveryDevice.PhysicalDeviceObjectName!,
+            },
+        };
+        var binding = new QudRecoveryBinding(RecoveryDevice, "ABCD1234", () => condition switch
+        {
+            "changed PDO" => RecoveryDevice with { PhysicalDeviceObjectName = @"\Device\00000099" },
+            "missing PDO" => RecoveryDevice with { PhysicalDeviceObjectName = null },
+            "changed instance" => RecoveryDevice with { DevInst = 43 },
+            "changed path" => RecoveryDevice with { PathName = @"\\?\USB#other" },
+            "changed serial" => RecoveryDevice with { BusName = "QUSB_BULK_SN:ABCD1235" },
+            "ambiguous serial" => RecoveryDevice with { BusName = "QUSB_BULK_SN:ABCD1234_SN:ABCD1234" },
+            "missing interface" => throw new IOException("The interface is no longer present."),
+            _ => RecoveryDevice,
+        });
+
+        var error = Assert.Throws<IOException>(() => new WindowsQudTransport(RecoveryDevice.PathName!, api, false, binding));
+
+        Assert.StartsWith("restore-device-identity-unconfirmed:", error.Message, StringComparison.Ordinal);
+        Assert.Same(api.OpenedHandle, api.QueriedHandle);
+        Assert.True(api.OpenedHandle!.IsClosed);
+        Assert.Empty(api.Timeouts);
+        Assert.Empty(api.IoCalls);
+        Assert.Equal(0U, api.PurgeFlags);
+    }
+
     private static WindowsQudTransport CreateTransport(FakeWindowsQudNativeApi native)
     {
         return new("\\\\.\\COM5", native, false);
@@ -211,11 +297,24 @@ internal sealed class FakeWindowsQudNativeApi : IWindowsQudNativeApi
     internal uint LastWaitTimeout { get; private set; }
     internal List<string> IoCalls { get; } = [];
 
+    internal string OpenedName { get; init; } = string.Empty;
+    internal string? OpenedPath { get; private set; }
+    internal SafeFileHandle? OpenedHandle { get; private set; }
+    internal SafeFileHandle? QueriedHandle { get; private set; }
+
+    public string GetDeviceObjectName(SafeFileHandle handle)
+    {
+        QueriedHandle = handle;
+        return OpenedName;
+    }
+
     public SafeFileHandle CreateFile(string path, uint desiredAccess, uint shareMode, uint creationDisposition,
         uint flagsAndAttributes, out int error)
     {
         error = 0;
-        return new(new(1), false);
+        OpenedPath = path;
+        OpenedHandle = new(new(1), false);
+        return OpenedHandle;
     }
 
     public SafeWaitHandle CreateEvent(bool manualReset, bool initialState, out int error)
