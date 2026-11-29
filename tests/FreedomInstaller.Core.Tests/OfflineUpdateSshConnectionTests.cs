@@ -227,50 +227,19 @@ public sealed class OfflineUpdateSshConnectionTests : IDisposable
         Assert.False(File.Exists(MethodsPath));
     }
 
-    [LinuxFact]
-    public async Task Connect_MigratesTheRecoveryDescriptorOverTheKeyRoute()
-    {
-        var connection = await OfflineUpdateSshConnection.ConnectAsync(FakeOptions("success"));
-        try
-        {
-            var log = File.ReadAllLines(Path.Combine(_directory, "migration.log"));
-            Assert.Contains("migrate --model TB323FU", log[0], StringComparison.Ordinal);
-            Assert.StartsWith("script-bytes=", log[1], StringComparison.Ordinal);
-            Assert.True(int.Parse(log[1]["script-bytes=".Length..]) > 1000);
-        }
-        finally
-        {
-            await connection.DisposeAsync();
-        }
-        await AssertOwnedProcessExited();
-    }
-
-    [LinuxFact]
-    public async Task Connect_FailsWhenTheRecoveryMigrationIsRefused()
-    {
-        var ex = await Assert.ThrowsAsync<IOException>(() =>
-            OfflineUpdateSshConnection.ConnectAsync(FakeOptions("migrate-fail")));
-        Assert.Contains("settings-not-verified", ex.Message, StringComparison.Ordinal);
-        await AssertOwnedProcessExited();
-    }
-
     [LinuxTheory]
+    [InlineData("success")]
     [InlineData("no-mutating-upgrade")]
     [InlineData("tb710fu-legacy")]
     [InlineData("armada-boot-with-slots")]
-    public async Task Connect_DoesNotMigrateWhenTheDeviceCannotTakeAMutatingUpgrade(string mode)
+    public async Task Connect_OnlyRequestsDeviceInfoUntilTheCallerChoosesAnAction(string mode)
     {
-        var connection = await OfflineUpdateSshConnection.ConnectAsync(FakeOptions(mode));
-        try
-        {
-            Assert.NotEqual(JsonValueKind.Undefined, connection.DeviceInfo.GetProperty("model").ValueKind);
-        }
-        finally
-        {
-            await connection.DisposeAsync();
-        }
-        Assert.False(File.Exists(Path.Combine(_directory, "migration.log")));
+        await using (var connection = await OfflineUpdateSshConnection.ConnectAsync(FakeOptions(mode)))
+            Assert.Equal(JsonValueKind.String, connection.DeviceInfo.GetProperty("model").ValueKind);
+
         await AssertOwnedProcessExited();
+        Assert.Equal("info", Assert.Single(await WaitForMethods(1)));
+        Assert.Single(File.ReadAllLines(StartsPath));
     }
 
     [LinuxFact]
@@ -458,16 +427,6 @@ public sealed class OfflineUpdateSshConnectionTests : IDisposable
     private const string Script = @"#!/usr/bin/python3
 import json, os, sys, time
 cwd = os.getcwd()
-if 'armada-offline-migration' in sys.argv[-1]:
-    data = sys.stdin.buffer.read()
-    with open(os.path.join(cwd, 'migration.log'), 'w', encoding='utf-8') as f:
-        f.write(sys.argv[-1] + '\n')
-        f.write('script-bytes=' + str(len(data)) + '\n')
-    if 'migrate-fail' in sys.argv:
-        print('{""schemaVersion"":1,""ok"":false,""command"":""migrate"",""error"":""settings-not-verified"",""message"":""not verified""}')
-        sys.exit(1)
-    print('{""schemaVersion"":1,""ok"":true,""command"":""migrate"",""state"":""already-v3"",""descriptorVersion"":3}')
-    sys.exit(0)
 with open(os.path.join(cwd, 'argv.json'), 'w', encoding='utf-8') as f:
     json.dump(sys.argv[1:], f)
 with open(os.path.join(cwd, 'pid.txt'), 'w', encoding='utf-8') as f:

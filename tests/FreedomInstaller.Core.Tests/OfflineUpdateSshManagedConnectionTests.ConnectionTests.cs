@@ -88,63 +88,6 @@ public sealed partial class OfflineUpdateSshManagedConnectionTests
     }
 
     [Fact]
-    public async Task SudoWithoutPrompt_OnAnAlreadyCompletedChannel_ReturnsOutputWithoutWriting()
-    {
-        // The concrete transport turns a command that finished before its
-        // stdin could be acquired into a channel with the output retained at
-        // completion and a write-refusing stdin. A mocked channel cannot
-        // reproduce SSH.NET's own pipe lifetime, so this covers the caller-side
-        // contract: passwordless sudo completes and the secret is never sent.
-        var hostKey = HostKey(22);
-        var transport = new FakeTransport(hostKey)
-        {
-            ChannelFactory = _ => new FakeChannel(
-                "installed",
-                gaiteOutputOnPassword: false,
-                exited: true,
-                inputClosed: true),
-        };
-
-        var result = await OfflineUpdateSshSudo.RunAsync(
-            transport,
-            "/bin/true",
-            password: "topsecret",
-            TimeSpan.FromSeconds(5),
-            4096,
-            CancellationToken.None);
-
-        Assert.Equal(0, result.ExitStatus);
-        Assert.Equal("installed", result.StandardOutput);
-        Assert.Empty(transport.LastChannel!.InputBytes);
-        Assert.False(transport.LastChannel!.StandardInput.CanWrite);
-    }
-
-    [Fact]
-    public async Task SudoPromptWithoutCredential_RejectsWithoutWriting()
-    {
-        var hostKey = HostKey(5);
-        var transport = new FakeTransport(hostKey)
-        {
-            ChannelFactory = command =>
-            {
-                var marker = PromptMarker(command);
-                return new FakeChannel(
-                    string.Empty,
-                    gaiteOutputOnPassword: true,
-                    errorSegments: new[] { new ScriptedStream.Segment(Encoding.UTF8.GetBytes(marker), Task.CompletedTask) },
-                    exited: false);
-            },
-        };
-
-        var error = await Assert.ThrowsAsync<OfflineUpdateSshManagedException>(() =>
-            OfflineUpdateSshSudo.RunAsync(
-                transport, "/bin/true", password: null, TimeSpan.FromSeconds(5), 4096, CancellationToken.None));
-
-        Assert.Equal(OfflineUpdateSshManagedFailure.SudoUnavailable, error.Reason);
-        Assert.Empty(transport.LastChannel!.InputBytes);
-    }
-
-    [Fact]
     public async Task Connect_CancelledWhileWaitingForSudoPrompt_WritesNothing()
     {
         var hostKey = HostKey(6);
@@ -387,7 +330,7 @@ public sealed partial class OfflineUpdateSshManagedConnectionTests
         var error = await ConnectFailsAsync(Options(hostKey), transport);
 
         Assert.Equal(OfflineUpdateSshManagedFailure.UpdaterUnavailable, error.Reason);
-        Assert.Contains("bootstrap", error.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("supported ArmadaOS version", error.Message, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(1, transport.DisposeCount);
         Assert.True(channel.Disposed);
     }
@@ -476,20 +419,6 @@ public sealed partial class OfflineUpdateSshManagedConnectionTests
     }
 
     [Fact]
-    public async Task SudoRun_PreCancelled_NeverStartsTheChannel()
-    {
-        var transport = new FakeTransport(HostKey(29));
-        using var cts = new CancellationTokenSource();
-        cts.Cancel();
-
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            OfflineUpdateSshSudo.RunAsync(
-                transport, "/bin/true", "topsecret", TimeSpan.FromSeconds(5), 4096, cts.Token));
-
-        Assert.Equal(0, transport.StartCount);
-    }
-
-    [Fact]
     public async Task StartUpdater_PreCancelled_NeverStartsTheChannel()
     {
         var transport = new FakeTransport(HostKey(30));
@@ -508,57 +437,6 @@ public sealed partial class OfflineUpdateSshManagedConnectionTests
                 cts.Token));
 
         Assert.Equal(0, transport.StartCount);
-    }
-
-    [Fact]
-    public async Task SudoRun_MultiByteOutputSplitAcrossReads_IsDecodedAsOneStream()
-    {
-        // The stdout pump shares the same one-decoder rule as the stderr pump.
-        var output = Encoding.UTF8.GetBytes("installé \u2192 done\n");
-        var split = Array.IndexOf(output, (byte)0xC3) + 1;
-        Assert.InRange(split, 1, output.Length - 1);
-
-        var transport = new FakeTransport(HostKey(31))
-        {
-            ChannelFactory = _ => new FakeChannel(
-                string.Empty,
-                gaiteOutputOnPassword: false,
-                exited: true,
-                outputSegments: new[]
-                {
-                    new ScriptedStream.Segment(output[..split], Task.CompletedTask),
-                    new ScriptedStream.Segment(output[split..], Task.CompletedTask),
-                }),
-        };
-
-        var result = await OfflineUpdateSshSudo.RunAsync(
-            transport, "/bin/true", "topsecret", TimeSpan.FromSeconds(5), 4096, CancellationToken.None);
-
-        Assert.Equal("installé \u2192 done\n", result.StandardOutput);
-    }
-
-    [Fact]
-    public async Task SudoRun_TruncatedFinalCharacter_IsReplacedAtEndOfStream()
-    {
-        // The decoder is flushed at end of stream, so a truncated final sequence
-        // is reported instead of silently dropped.
-        var payload = Encoding.ASCII.GetBytes("done").Concat(new byte[] { 0xC3 }).ToArray();
-        var transport = new FakeTransport(HostKey(32))
-        {
-            ChannelFactory = _ => new FakeChannel(
-                string.Empty,
-                gaiteOutputOnPassword: false,
-                exited: true,
-                outputSegments: new[]
-                {
-                    new ScriptedStream.Segment(payload, Task.CompletedTask),
-                }),
-        };
-
-        var result = await OfflineUpdateSshSudo.RunAsync(
-            transport, "/bin/true", "topsecret", TimeSpan.FromSeconds(5), 4096, CancellationToken.None);
-
-        Assert.Equal("done\uFFFD", result.StandardOutput);
     }
 
     [Fact]
@@ -600,80 +478,4 @@ public sealed partial class OfflineUpdateSshManagedConnectionTests
         Assert.Equal(1, transport.DisposeCount);
     }
 
-    [Fact]
-    public async Task PrepareSession_RunsAfterAuthenticationAndBeforeUpdater()
-    {
-        var hostKey = HostKey(17);
-        var transport = new FakeTransport(hostKey)
-        {
-            ChannelFactory = _ => new FakeChannel(ReadyOutput(), false, exited: false),
-        };
-        var options = Options(hostKey);
-        options.PrepareSessionAsync = async (session, token) =>
-        {
-            transport.Events.Add("prepare");
-            var result = await session.ExecuteAsync("/bin/true", Array.Empty<string>(), useSudo: false, token);
-            Assert.True(result.Succeeded);
-        };
-
-        await using var connection = await OfflineUpdateSshManagedConnection.ConnectCoreAsync(
-            options, TimeSpan.FromSeconds(5), CancellationToken.None, Factory(transport));
-
-        Assert.Equal(
-            new[]
-            {
-                "connect",
-                "authenticated",
-                "prepare",
-                "run:/bin/true",
-                "start",
-            },
-            transport.Events);
-        Assert.NotNull(connection.Session);
-    }
-
-    [Fact]
-    public async Task PrepareSession_Sudo_UsesPromptHandshake()
-    {
-        var hostKey = HostKey(18);
-        FakeChannel? prepareChannel = null;
-        var transport = new FakeTransport(hostKey)
-        {
-            ChannelFactory = _ => new FakeChannel(ReadyOutput(), false, exited: false),
-        };
-        transport.ChannelQueue.Enqueue(command =>
-        {
-            var channel = PasswordSudoChannel(
-                command, readyOutput: string.Empty, commandMode: true);
-            prepareChannel = channel;
-            return channel;
-        });
-        transport.ChannelQueue.Enqueue(_ => new FakeChannel(ReadyOutput(), false, exited: false));
-        var options = Options(hostKey);
-        options.PrepareSessionAsync = (session, token) =>
-            session.ExecuteAsync("/bin/true", Array.Empty<string>(), useSudo: true, token);
-
-        await using var connection = await OfflineUpdateSshManagedConnection.ConnectCoreAsync(
-            options, TimeSpan.FromSeconds(5), CancellationToken.None, Factory(transport));
-
-        Assert.NotNull(prepareChannel);
-        Assert.Single(prepareChannel!.InputText.Split('\n').Where(line => line == "topsecret"));
-    }
-
-    [Fact]
-    public void BuildCommandLine_QuotesArgumentsAndRejectsUnsafeInput()
-    {
-        Assert.Equal(
-            "/bin/sh -c 'echo hi'",
-            OfflineUpdateSshManagedSession.BuildCommandLine("/bin/sh", new[] { "-c", "echo hi" }));
-
-        var quoted = OfflineUpdateSshManagedSession.BuildCommandLine(
-            "/bin/echo", new[] { "a'; rm -rf /" });
-        Assert.Contains("'a'\\''; rm -rf /'", quoted, StringComparison.Ordinal);
-
-        Assert.Throws<ArgumentException>(() =>
-            OfflineUpdateSshManagedSession.BuildCommandLine("relative", Array.Empty<string>()));
-        Assert.Throws<ArgumentException>(() =>
-            OfflineUpdateSshManagedSession.BuildCommandLine("/bin/echo", new[] { "line\nbreak" }));
-    }
 }

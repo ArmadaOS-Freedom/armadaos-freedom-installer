@@ -16,18 +16,6 @@ public partial class MainWindow
     private OfflineUpdateSshIdentity? _offlinePairingIdentity;
     private OfflineUpdateSshHostCandidate? _offlinePairingCandidate;
 
-    /// <summary>
-    /// Which route produced the authenticated transport that
-    /// <see cref="FinishOfflineConnectionAsync"/> is about to adopt. Only the
-    /// key route may still offer the managed password route as its install
-    /// fallback.
-    /// </summary>
-    private enum OfflineConnectRoute
-    {
-        Key,
-        PasswordWithBootstrap,
-        PasswordWithoutBootstrap
-    }
 
     /// <summary>The SSH key the page enrols, kept beside the trusted host keys under the Mac cache root.</summary>
     private static string OfflineConnectionsDirectory =>
@@ -130,7 +118,7 @@ public partial class MainWindow
     {
         AppendOfflineLog("Dynamic.OfflineUpdate.LogConnecting", opts.Host, opts.Port);
         var conn = await OfflineUpdateSshConnection.ConnectAsync(opts, null, ct);
-        await FinishOfflineConnectionAsync(conn, OfflineConnectRoute.Key, ct);
+        await FinishOfflineConnectionAsync(conn, ct);
     }
 
     private async Task ConnectOfflinePasswordAsync(OfflineUpdateSshPasswordOptions options, CancellationToken ct)
@@ -139,31 +127,6 @@ public partial class MainWindow
 
         // The bootstrap assistant is build-supplied; a normal build omits it,
         // so the finish hook has to distinguish that from a real install attempt.
-        bool bootstrapAttempted = false;
-        if (OfflineBootstrapAssets.TryCreate(
-                new Progress<OfflineUpdateBootstrapProgress>(p =>
-                {
-                    if (_offlineWindowClosed)
-                        return;
-                    string key = p.Phase switch
-                    {
-                        OfflineUpdateBootstrapCoordinator.ProbingPhase => "Dynamic.OfflineUpdate.BootstrapProbing",
-                        OfflineUpdateBootstrapCoordinator.MigratingPhase => "Dynamic.OfflineUpdate.BootstrapMigrating",
-                        OfflineUpdateBootstrapCoordinator.DeployingPhase => "Dynamic.OfflineUpdate.BootstrapDeploying",
-                        OfflineUpdateBootstrapCoordinator.VerifyingPhase => "Dynamic.OfflineUpdate.BootstrapVerifying",
-                        _ => "Dynamic.OfflineUpdate.BootstrapReady",
-                    };
-                    if (p.Phase != OfflineUpdateBootstrapCoordinator.ReadyPhase)
-                        SetText(OfflineStateText, key);
-                    AppendOfflineLog(key);
-                }),
-                useSudoForInstall: !string.Equals(options.UserName, "root", StringComparison.Ordinal))
-            is { } bootstrap)
-        {
-            bootstrapAttempted = true;
-            options.PrepareSessionAsync = (session, token) => bootstrap.EnsureAsync(session, token);
-        }
-
         IOfflineUpdateConnection conn;
         try
         {
@@ -179,44 +142,16 @@ public partial class MainWindow
             options.ClearPassword();
         }
 
-        await FinishOfflineConnectionAsync(conn,
-            bootstrapAttempted
-                ? OfflineConnectRoute.PasswordWithBootstrap
-                : OfflineConnectRoute.PasswordWithoutBootstrap,
-            ct);
+        await FinishOfflineConnectionAsync(conn, ct);
     }
 
-    /// <summary>
-    /// The single point where an authenticated transport becomes the page's
-    /// connection, shared by the key route and the password route. A device
-    /// that does not advertise the preflight-session capability is refused
-    /// here; one that advertises it but not the no-slot-control boot policy
-    /// still connects read-only.
-    /// </summary>
     private async Task FinishOfflineConnectionAsync(
-        IOfflineUpdateConnection conn, OfflineConnectRoute route, CancellationToken ct)
+        IOfflineUpdateConnection conn, CancellationToken ct)
     {
-        if (!OfflineUpdateUiState.SupportsPreflightSession(conn.DeviceInfo))
+        if (!OfflineUpdateUiState.SupportsLocalUpdateService(conn.DeviceInfo))
         {
-            // This transport was never adopted by the page, so releasing it
-            // here is the only disposal on this path.
             await conn.DisposeAsync();
-            ClearOfflinePairing();
-            if (route == OfflineConnectRoute.Key)
-            {
-                // The public-key route cannot deploy or verify the service
-                // itself, so its one explicit fallback stays the managed
-                // password route.
-                await ShowOfflineUpdaterInstallPromptAsync();
-            }
-            else
-            {
-                // The managed password route was already tried; asking for
-                // the same password again cannot help.
-                await ShowOfflineUpdaterComponentsGuidanceAsync(
-                    route == OfflineConnectRoute.PasswordWithBootstrap);
-            }
-            return;
+            throw new LocalizedInvalidOperationException(M("Dynamic.OfflineUpdate.LocalServiceRequired"));
         }
 
         try
@@ -319,38 +254,6 @@ public partial class MainWindow
     }
 
     /// <summary>
-    /// The tablet answered <c>info</c> but does not advertise the
-    /// preflight-session capability; only the key route is offered the
-    /// password fallback. Nothing is retried or downgraded automatically.
-    /// </summary>
-    private async Task ShowOfflineUpdaterInstallPromptAsync()
-    {
-        string message = T("Dynamic.OfflineUpdate.PublicKeyUpdaterInstallRequired");
-        await MessageDialog.ShowAsync(this, T("Static.OfflineUpdate.Title"), message, T("Dynamic.Mac.Dialog.Ok"));
-
-        // The password route is the only one allowed to install or verify
-        // the updater, so the custom account is selected explicitly.
-        OfflineCredentialCombo.SelectedIndex = OfflineUpdateConnectionUiState.CustomCredentialIndex;
-        ShowOfflinePasswordEntry("Dynamic.OfflineUpdate.PublicKeyUpdaterInstallRequired");
-    }
-
-    /// <summary>
-    /// The managed password route already ran and the tablet still does not
-    /// advertise the capability; the operator is told what actually can
-    /// install the components. The password is not selected again.
-    /// </summary>
-    private async Task ShowOfflineUpdaterComponentsGuidanceAsync(bool bootstrapAttempted)
-    {
-        string key = bootstrapAttempted
-            ? "Dynamic.OfflineUpdate.UpdaterComponentsStillUnsupported"
-            : "Dynamic.OfflineUpdate.UpdaterComponentsMissing";
-        await MessageDialog.ShowAsync(this, T("Static.OfflineUpdate.Title"), T(key), T("Dynamic.Mac.Dialog.Ok"));
-        SetText(OfflineStateText, key);
-        AppendOfflineLog(key);
-        RefreshOfflineUpgradeActions();
-    }
-
-    /// <summary>
     /// Selects the custom account explicitly, clears only the secret field
     /// and asks the user to enter it. The factory account name is prefilled
     /// only when the field is empty. Focus is applied once the busy state
@@ -380,8 +283,6 @@ public partial class MainWindow
         OfflineUpdateSshManagedFailure.HostKeyRejected => "Dynamic.OfflineUpdate.ErrorHostKeyRejected",
         OfflineUpdateSshManagedFailure.SudoUnavailable => "Dynamic.OfflineUpdate.ErrorSudoUnavailable",
         OfflineUpdateSshManagedFailure.UpdaterUnavailable => "Dynamic.OfflineUpdate.ErrorUpdateComponentsMissing",
-        OfflineUpdateSshManagedFailure.Bootstrap => "Dynamic.OfflineUpdate.ErrorBootstrapFailed",
-        OfflineUpdateSshManagedFailure.DescriptorMigration => "Dynamic.OfflineUpdate.ErrorDescriptorMigrationFailed",
         OfflineUpdateSshManagedFailure.Timeout => "Dynamic.OfflineUpdate.ErrorConnectTimeout",
         _ => "Dynamic.OfflineUpdate.ErrorConnectFailed",
     };

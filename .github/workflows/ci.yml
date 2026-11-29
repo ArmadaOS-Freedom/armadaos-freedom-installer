@@ -12,9 +12,6 @@ on:
       package_test_version:
         description: "Version for a Windows and Mac packaging test"
         type: string
-      system_image_digest:
-        description: "Pinned ARM64 ArmadaOS image digest (sha256:...)"
-        type: string
 
 permissions:
   contents: read
@@ -25,11 +22,10 @@ concurrency:
 
 jobs:
   test-installer-packages:
-    if: github.event_name == 'workflow_dispatch' && (inputs.package_test_version != '' || inputs.system_image_digest != '')
+    if: github.event_name == 'workflow_dispatch' && inputs.package_test_version != ''
     uses: ./.github/workflows/release-installer.yml
     with:
       version: ${{ inputs.package_test_version }}
-      system_image_digest: ${{ inputs.system_image_digest }}
   build-windows:
     name: Build all projects (Windows, Release)
     runs-on: windows-2025
@@ -85,7 +81,7 @@ jobs:
   # input is public: the checked-in vendor files plus the pinned downloads in
   # maintenance/build-inputs.json. The bundle is not notarized.
   build-macos:
-    if: github.event_name != 'workflow_dispatch' || (inputs.package_test_version == '' && inputs.system_image_digest == '')
+    if: github.event_name != 'workflow_dispatch' || inputs.package_test_version == ''
     name: Build the macOS installer (Apple silicon)
     runs-on: macos-15
     timeout-minutes: 60

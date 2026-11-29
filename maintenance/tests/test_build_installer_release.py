@@ -32,20 +32,15 @@ class InstallerReleaseTests(unittest.TestCase):
     def test_release_properties_preserve_the_prepared_props_and_escape_values(self):
         with tempfile.TemporaryDirectory() as directory:
             props = Path(directory) / "build-inputs.props"
-            props.write_text("<Project><PropertyGroup><BundledTool>tool</BundledTool></PropertyGroup></Project>",
+            props.write_text("<Project><PropertyGroup><BundledTool>a&amp;b</BundledTool></PropertyGroup></Project>",
                              encoding="utf-8")
             revision = "e" * 40
-            release.write_release_props(props, "1.1.6", revision, {
-                "BundledOfflineBootstrapScript": "/build/a&b/bootstrap",
-                "BundledOfflineUpdaterVersion": "1.0.0",
-            })
+            release.write_release_props(props, "1.1.6", revision)
             document = ET.parse(props)
             for name, value in {
-                "BundledTool": "tool",
+                "BundledTool": "a&b",
                 "Version": "1.1.6",
                 "SourceRevisionId": revision,
-                "BundledOfflineBootstrapScript": "/build/a&b/bootstrap",
-                "BundledOfflineUpdaterVersion": "1.0.0",
             }.items():
                 self.assertEqual(document.findtext(f".//{name}"), value)
 
@@ -65,27 +60,19 @@ class InstallerReleaseTests(unittest.TestCase):
                     "CFBundleShortVersionString": version,
                     "CFBundleVersion": version,
                 }, stream)
-            script = root / "bootstrap"
-            script.write_bytes(b"bootstrap content")
-            bundle = root / "updater"
-            bundle.write_bytes(b"bundle content")
             assembly = macos_dir / f"{launcher_name}.dll"
             assembly.write_bytes(
-                f"{version}+{revision}".encode("utf-8") + script.read_bytes() + bundle.read_bytes()
+                f"{version}+{revision}".encode("utf-8")
             )
 
             with patch.object(release.subprocess, "check_output", return_value="arm64\n") as lipo:
-                release.verify_macos_app(app, version, revision, script, bundle)
+                release.verify_macos_app(app, version, revision)
             lipo.assert_called_once_with(["lipo", "-archs", macos_dir / launcher_name], text=True)
 
-    def test_packages_must_have_matching_version_and_both_offline_components(self):
+    def test_packages_must_have_matching_version_and_source_revision(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            script = root / "bootstrap"
-            bundle = root / "updater"
             binary = root / "app"
-            script.write_bytes(b"bootstrap content")
-            bundle.write_bytes(b"bundle content")
             revision = "e" * 40
             version = "1.1.6"
             prefix = bytearray(128)
@@ -96,14 +83,12 @@ class InstallerReleaseTests(unittest.TestCase):
             for windows_binary in (True, False):
                 with self.subTest(windows_binary=windows_binary):
                     metadata = f"{version}+{revision}".encode("utf-16le" if windows_binary else "utf-8")
-                    signed = (bytes(prefix) if windows_binary else b"") + metadata + script.read_bytes()
-                    binary.write_bytes(signed + bundle.read_bytes())
-                    release.verify_payload(binary, version, revision, script, bundle,
+                    binary.write_bytes((bytes(prefix) if windows_binary else b"") + metadata)
+                    release.verify_payload(binary, version, revision,
                                            windows_binary=windows_binary)
                     with self.assertRaisesRegex(SystemExit, "Release must report"):
-                        release.verify_payload(binary, "1.1.7", revision, script, bundle,
+                        release.verify_payload(binary, "1.1.7", revision,
                                                windows_binary=windows_binary)
-                    binary.write_bytes(signed)
-                    with self.assertRaisesRegex(SystemExit, "does not embed"):
-                        release.verify_payload(binary, version, revision, script, bundle,
+                    with self.assertRaisesRegex(SystemExit, "Release must report"):
+                        release.verify_payload(binary, version, "f" * 40,
                                                windows_binary=windows_binary)

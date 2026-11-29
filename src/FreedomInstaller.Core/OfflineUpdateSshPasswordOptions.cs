@@ -190,14 +190,6 @@ public sealed class OfflineUpdateSshPasswordOptions
     /// </summary>
     public string? ExpectedHostFingerprint { get; set; }
 
-    /// <summary>
-    /// Optional hook invoked after authentication and before the fixed updater
-    /// command starts. It receives the authenticated managed session so a
-    /// future bootstrap component can prepare the device. There is no
-    /// dependency on any service being installed.
-    /// </summary>
-    public Func<IOfflineUpdateManagedSession, CancellationToken, Task>? PrepareSessionAsync { get; set; }
-
     public bool HasPassword => _password is not null;
 
     public string Password => _password ??
@@ -246,8 +238,6 @@ public enum OfflineUpdateSshManagedFailure
     SudoUnavailable = 3,
     UpdaterUnavailable = 4,
     Timeout = 5,
-    Bootstrap = 6,
-    DescriptorMigration = 7,
 }
 
 public sealed class OfflineUpdateSshManagedException : IOException

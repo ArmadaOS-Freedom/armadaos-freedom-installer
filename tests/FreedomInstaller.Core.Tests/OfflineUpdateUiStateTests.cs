@@ -1224,4 +1224,15 @@ public class OfflineUpdateUiStateTests
         Assert.False(OfflineUpdateUiState.NeedsRecoveryExport(receipt));
         Assert.False(OfflineUpdateUiState.CanRestartToVerify(receipt));
     }
+    [Theory]
+    [InlineData("""{"capabilities":["preflight-session-v1","local-update-v1"]}""", true)]
+    [InlineData("""{"capabilities":["preflight-session-v1"]}""", false)]
+    [InlineData("""{"capabilities":["local-update-v1"]}""", false)]
+    [InlineData("""{"capabilities":["preflight-session-v1","local-update-v1",null]}""", false)]
+    [InlineData("""{"capabilities":"local-update-v1"}""", false)]
+    public void SupportsLocalUpdateService_RequiresBothExactCapabilities(string json, bool expected)
+    {
+        Assert.Equal(expected, OfflineUpdateUiState.SupportsLocalUpdateService(Parse(json)!.Value));
+    }
+
 }

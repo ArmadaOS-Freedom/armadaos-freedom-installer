@@ -4,7 +4,7 @@
 The script performs two independent steps, both inside the CI work directory:
 
 1. ``build_installer.prepare(repo_root, work_dir)`` with its normal
-   prepare-only semantics: no legacy optional offline assets and no publish.
+   source-build input preparation without publishing the installer.
    That downloads the pinned public archives, builds the Windows EDL client
    and raw-boot packers, packages the G4/G5/TB710FU toolchains and the two
    driver ZIPs, and emits ``build-inputs.props`` plus ``build-record.json``.

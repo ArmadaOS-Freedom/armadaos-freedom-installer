@@ -293,7 +293,6 @@ internal static class OfflineUpdateSshSudo
     /// write share it, so an expired budget reads the same wherever it is
     /// observed.
     /// </summary>
-    private const string CommandTimeoutMessage = "The sudo command did not finish in time.";
 
     /// <summary>Same rule for the updater startup handshake.</summary>
     private const string UpdaterStartTimeoutMessage = "The tablet did not start the offline updater in time.";
@@ -307,98 +306,6 @@ internal static class OfflineUpdateSshSudo
         // The marker is generated from ASCII letters, digits and '-', so it is
         // safe as an unquoted sudo prompt argument.
         return "sudo -S -p " + marker + " -- " + innerCommand;
-    }
-
-    internal static async Task<OfflineUpdateSshCommandResult> RunAsync(
-        IOfflineUpdateSshTransport transport,
-        string innerCommand,
-        string? password,
-        TimeSpan timeout,
-        int maxOutputBytes,
-        CancellationToken token)
-    {
-        var marker = NewPromptMarker();
-
-        // Start opens the channel synchronously and accepts no token, so a
-        // cancelled attempt must be rejected before any privileged command
-        // exists on the device.
-        token.ThrowIfCancellationRequested();
-        var channel = transport.Start(BuildSudoCommand(innerCommand, marker));
-        var elevated = new OfflineUpdateSshElevatedProcess(channel, marker, maxOutputBytes);
-        var stdout = new OfflineUpdateBoundedText(maxOutputBytes);
-        var stdoutCts = CancellationTokenSource.CreateLinkedTokenSource(token);
-        var stdoutTask = PumpStdoutAsync(channel.StandardOutput, stdout, stdoutCts.Token);
-        var exitTask = Task.Run(() => channel.WaitForExit(timeout), CancellationToken.None);
-        var promptPending = true;
-        var deadline = DateTime.UtcNow + timeout;
-
-        try
-        {
-            while (true)
-            {
-                if (elevated.RepeatedPrompt.IsCompleted)
-                    throw SudoRejected(elevated.ErrorTail);
-
-                var remaining = deadline - DateTime.UtcNow;
-                if (remaining <= TimeSpan.Zero)
-                    throw new TimeoutException(CommandTimeoutMessage);
-
-                var waitSet = new List<Task>(3) { exitTask, Task.Delay(remaining, token) };
-                waitSet.Add(promptPending ? elevated.FirstPrompt : elevated.RepeatedPrompt);
-
-                var completed = await Task.WhenAny(waitSet).ConfigureAwait(false);
-                if (completed == elevated.RepeatedPrompt)
-                    throw SudoRejected(elevated.ErrorTail);
-                if (completed == elevated.FirstPrompt)
-                {
-                    promptPending = false;
-                    await WritePasswordOnceAsync(
-                        channel, elevated, password, deadline, CommandTimeoutMessage, token).ConfigureAwait(false);
-                    continue;
-                }
-                if (completed == exitTask)
-                    break;
-
-                token.ThrowIfCancellationRequested();
-                throw new TimeoutException(CommandTimeoutMessage);
-            }
-
-            var exited = await exitTask.ConfigureAwait(false);
-            if (!exited)
-                throw new TimeoutException(CommandTimeoutMessage);
-
-            await DrainAsync(stdoutTask).ConfigureAwait(false);
-            await DrainAsync(elevated.StderrDrained).ConfigureAwait(false);
-            return new OfflineUpdateSshCommandResult(
-                channel.ExitStatus,
-                stdout.Snapshot(),
-                elevated.ErrorTail);
-        }
-        finally
-        {
-            await stdoutCts.CancelAsync().ConfigureAwait(false);
-
-            // A password write that outlived its bounded wait can still be
-            // inside SSH.NET's synchronous send, so the exact socket is
-            // released before the channel cancel that would queue behind its
-            // writer lock. A handshake that never wrote keeps the session --
-            // and the transport -- reusable.
-            if (elevated.WriteAbandoned)
-                AbortTransportSocket(transport);
-
-            try
-            {
-                channel.Cancel();
-            }
-            catch
-            {
-            }
-
-            await DrainAsync(exitTask).ConfigureAwait(false);
-            await DrainAsync(stdoutTask).ConfigureAwait(false);
-            stdoutCts.Dispose();
-            await elevated.DisposeAsync().ConfigureAwait(false);
-        }
     }
 
     /// <summary>
@@ -419,7 +326,7 @@ internal static class OfflineUpdateSshSudo
         ArgumentException.ThrowIfNullOrWhiteSpace(readyMarker);
         var marker = NewPromptMarker();
 
-        // Same rule as RunAsync: the channel is created synchronously and takes
+        // The channel is created synchronously and takes
         // no token, so cancellation has to be observed before it starts.
         token.ThrowIfCancellationRequested();
         var channel = transport.Start(useSudo ? BuildSudoCommand(innerCommand, marker) : innerCommand);
@@ -505,7 +412,7 @@ internal static class OfflineUpdateSshSudo
             await lineCts.CancelAsync().ConfigureAwait(false);
             if (!handedOff)
             {
-                // Same rule as RunAsync: the startup handshake may have
+                // The startup handshake may have
                 // abandoned a password write whose physical send still holds
                 // the session writer lock, and this attempt owns no connection
                 // yet to release it later.
@@ -718,44 +625,9 @@ internal static class OfflineUpdateSshSudo
     {
         var prefix = reason == OfflineUpdateSshManagedFailure.SudoUnavailable
             ? "The tablet could not start the offline updater through sudo. Confirm that the account may run the fixed updater command."
-            : "The tablet is reachable, but the offline update components did not start. The bootstrap deployment may not have installed them.";
+            : "The tablet is reachable, but the offline update components did not start. Check that the tablet is on a supported ArmadaOS version.";
 
         return errorTail.Length == 0 ? prefix : prefix + " Device message: " + errorTail;
-    }
-
-    private static async Task PumpStdoutAsync(Stream stream, OfflineUpdateBoundedText target, CancellationToken token)
-    {
-        var buffer = new byte[4096];
-
-        // One decoder per stream with an explicit end-of-stream flush, exactly
-        // as in the stderr pump: characters split across reads are carried into
-        // the next read instead of being decoded per chunk.
-        var chars = new char[Encoding.UTF8.GetMaxCharCount(buffer.Length)];
-        var decoder = Encoding.UTF8.GetDecoder();
-        try
-        {
-            while (true)
-            {
-                var read = await stream.ReadAsync(buffer.AsMemory(), token).ConfigureAwait(false);
-                if (read == 0)
-                {
-                    var tail = decoder.GetChars(buffer, 0, 0, chars, 0, flush: true);
-                    if (tail > 0)
-                        target.Append(new string(chars, 0, tail));
-                    return;
-                }
-
-                var count = decoder.GetChars(buffer, 0, read, chars, 0, flush: false);
-                if (count > 0)
-                    target.Append(new string(chars, 0, count));
-            }
-        }
-        catch (OperationCanceledException) when (token.IsCancellationRequested)
-        {
-        }
-        catch (Exception ex) when (ex is IOException or ObjectDisposedException)
-        {
-        }
     }
 
     private static async Task<string?> ReadLineAsync(Stream stream, int maxBytes, CancellationToken token)

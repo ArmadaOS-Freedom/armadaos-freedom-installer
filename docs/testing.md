@@ -16,7 +16,7 @@ python3 -B maintenance/run_unit_tests.py
 
 `ci.yml` 的 `core-tests-linux` 作业运行 `tests/FreedomInstaller.Core.Tests` 的全部测试，不使用维护者过滤器。输入全部来自公共来源：主体由 `maintenance/prepare_test_inputs.py` 一次生成，BootTool 与公共 system 源码另由工作流从源码生成（见下）：
 
-1. 调用 `build_installer.prepare(repo_root, work_dir)`（prepare-only 语义，不构建旧版可选 offline 资产，也不发布），生成 G4/G5/TB710FU 工具链、两个驱动 ZIP、固定版本的 Windows EDL/packer PE 和 `build-inputs.props`；
+1. 调用 `build_installer.prepare(repo_root, work_dir)`（只准备测试输入），生成 G4/G5/TB710FU 工具链、两个驱动 ZIP、固定版本的 Windows EDL/packer PE 和 `build-inputs.props`；
 2. 在独立目录用 `cmake -DBUILD_SHIMS=OFF` 构建同一份 `tools/boot-packers` 源码，得到真正的 Linux ELF 测试 oracle（不设置 `CMAKE_SYSTEM_NAME`，不与 Windows 交叉编译混用）。
 
 脚本把这些产物映射为测试强制要求的环境变量：`TEST_ARTIFACT_ROOT`、`EDL_CLIENT_TEST_WORK_ROOT`、`EDL_RAW_PACKER_PATH`/`EDL_RAW_UNPACKER_PATH`（实际固定的 Windows PE，Linux 上只读取、绝不执行）、`EDL_RAW_LINUX_PACKER_PATH`/`EDL_RAW_LINUX_UNPACKER_PATH`（实际原生 ELF）、`EDL_TOOLCHAIN_TEST_BUNDLE_PATH`、`EDL_TOOLCHAIN_G5_TEST_BUNDLE_PATH`、`ANDROID_DRIVER_TEST_ARCHIVE`、`QUALCOMM_DRIVER_TEST_ARCHIVE`，以及指向生成 props 的 `CORE_TEST_PROPS_PATH`。任一强制输入缺失都会让准备步骤失败，而不是跳过整个测试套件。PE 只校验开头的 `MZ` 签名（真实 Windows PE 后面还有更多内容），ELF 仍要求完整四字节魔数；环境文件按 shell 规则引用每个值，因此含空格或 shell 字符的路径可以直接 `set -a; . file`。

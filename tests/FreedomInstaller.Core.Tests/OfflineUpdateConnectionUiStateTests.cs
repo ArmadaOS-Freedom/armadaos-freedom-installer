@@ -257,7 +257,7 @@ public sealed class OfflineUpdateConnectionUiStateTests
     }
 
     [Fact]
-    public void BothConnectRoutes_GoThroughTheOnePreflightSessionFinishHook()
+    public void BothConnectRoutes_RequireTheLocalServiceBeforeAdoptingTheConnection()
     {
         string code = ReadEmbedded("FreedomInstaller.Tests.MainWindow.OfflinePairing.cs");
 
@@ -267,24 +267,19 @@ public sealed class OfflineUpdateConnectionUiStateTests
         Assert.True(keyRoute >= 0 && passwordRoute > keyRoute && hook > passwordRoute);
 
         // Both routes end at the same hook instead of each deciding for itself.
-        Assert.Contains("await FinishOfflineConnectionAsync(conn, OfflineConnectRoute.Key, ct);",
+        Assert.Contains("await FinishOfflineConnectionAsync(conn, ct);",
             code[keyRoute..passwordRoute], StringComparison.Ordinal);
-        Assert.Contains("await FinishOfflineConnectionAsync(conn,",
+        Assert.Contains("await FinishOfflineConnectionAsync(conn, ct);",
             code[passwordRoute..hook], StringComparison.Ordinal);
-        Assert.Contains("OfflineConnectRoute.PasswordWithBootstrap",
-            code[passwordRoute..hook], StringComparison.Ordinal);
-        Assert.Contains("OfflineConnectRoute.PasswordWithoutBootstrap",
-            code[passwordRoute..hook], StringComparison.Ordinal);
-        Assert.DoesNotContain("SupportsPreflightSession", code[..hook], StringComparison.Ordinal);
 
         // The hook refuses an incapable helper before adopting it, so the
         // transport is disposed exactly once on that path.
         string body = code[hook..];
-        int capability = body.IndexOf("SupportsPreflightSession(conn.DeviceInfo)", StringComparison.Ordinal);
+        int capability = body.IndexOf("SupportsLocalUpdateService(conn.DeviceInfo)", StringComparison.Ordinal);
         int dispose = body.IndexOf("await conn.DisposeAsync();", StringComparison.Ordinal);
         int adopt = body.IndexOf("_offlineSsh = conn;", StringComparison.Ordinal);
         Assert.True(capability >= 0 && dispose > capability && adopt > dispose);
-        Assert.Equal(1, CountOccurrences(body, "OfflineUpdateUiState.SupportsPreflightSession(conn.DeviceInfo)"));
+        Assert.Equal(1, CountOccurrences(body, "OfflineUpdateUiState.SupportsLocalUpdateService(conn.DeviceInfo)"));
 
         // The boot policy remains a separate gate: such a device still
         // connects with the supported read-only status.
@@ -292,48 +287,17 @@ public sealed class OfflineUpdateConnectionUiStateTests
     }
 
     [Fact]
-    public void MissingCapability_KeepsTheKeyFallbackAndNeverSuggestsThePasswordTwice()
+    public void MissingCapability_GivesSystemVersionGuidanceWithoutPromptingForPassword()
     {
         string code = ReadEmbedded("FreedomInstaller.Tests.MainWindow.OfflinePairing.cs");
         int hook = code.IndexOf("private async Task FinishOfflineConnectionAsync", StringComparison.Ordinal);
-        Assert.True(hook >= 0);
-        string body = code[hook..];
-
-        // The refusal releases the unadopted transport exactly once, then
-        // lets the route decide what can actually help.
-        int adopt = body.IndexOf("_offlineSsh = conn;", StringComparison.Ordinal);
-        Assert.True(adopt > 0);
-        string refusal = body[..adopt];
-        Assert.Equal(1, CountOccurrences(refusal, "await conn.DisposeAsync();"));
+        int adopt = code.IndexOf("_offlineSsh = conn;", hook, StringComparison.Ordinal);
+        string refusal = code[hook..adopt];
 
         int dispose = refusal.IndexOf("await conn.DisposeAsync();", StringComparison.Ordinal);
-        int keyFallback = refusal.IndexOf("ShowOfflineUpdaterInstallPrompt();", StringComparison.Ordinal);
-        int guidance = refusal.IndexOf("ShowOfflineUpdaterComponentsGuidance(", StringComparison.Ordinal);
-        Assert.True(dispose >= 0 && keyFallback > dispose && guidance > keyFallback);
-        Assert.Contains("if (route == OfflineConnectRoute.Key)", refusal, StringComparison.Ordinal);
-
-        // The key route keeps its one password-install fallback: only the
-        // managed route may install the service.
-        int keyPromptStart = body.IndexOf("private void ShowOfflineUpdaterInstallPrompt", StringComparison.Ordinal);
-        Assert.True(keyPromptStart >= 0);
-        int keyPromptEnd = body.IndexOf("private void ShowOfflineUpdaterComponentsGuidance", keyPromptStart, StringComparison.Ordinal);
-        Assert.True(keyPromptEnd > keyPromptStart);
-        Assert.Contains(
-            "ShowOfflinePasswordEntry(\"Dynamic.OfflineUpdate.PublicKeyUpdaterInstallRequired\");",
-            body[keyPromptStart..keyPromptEnd], StringComparison.Ordinal);
-
-        // The managed route's guidance must not select or focus the password
-        // again, because retrying it cannot install the capability.
-        int guidanceStart = body.IndexOf("private void ShowOfflineUpdaterComponentsGuidance", StringComparison.Ordinal);
-        Assert.True(guidanceStart >= 0);
-        int guidanceEnd = body.IndexOf("private void ShowOfflinePasswordEntry", guidanceStart, StringComparison.Ordinal);
-        Assert.True(guidanceEnd > guidanceStart);
-        string guidanceBody = body[guidanceStart..guidanceEnd];
-        Assert.DoesNotContain("ShowOfflinePasswordEntry", guidanceBody, StringComparison.Ordinal);
-        Assert.DoesNotContain("_offlineFocusPasswordOnIdle", guidanceBody, StringComparison.Ordinal);
-        Assert.DoesNotContain("CredentialCombo", guidanceBody, StringComparison.Ordinal);
-        Assert.Contains("Dynamic.OfflineUpdate.UpdaterComponentsStillUnsupported", guidanceBody, StringComparison.Ordinal);
-        Assert.Contains("Dynamic.OfflineUpdate.UpdaterComponentsMissing", guidanceBody, StringComparison.Ordinal);
+        int guidance = refusal.IndexOf("Dynamic.OfflineUpdate.LocalServiceRequired", StringComparison.Ordinal);
+        Assert.True(dispose >= 0 && guidance > dispose);
+        Assert.DoesNotContain("ShowOfflinePasswordEntry", refusal, StringComparison.Ordinal);
     }
 
     [Fact]

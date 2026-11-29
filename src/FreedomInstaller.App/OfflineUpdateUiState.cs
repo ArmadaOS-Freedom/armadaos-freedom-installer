@@ -137,7 +137,13 @@ namespace FreedomInstaller.App
         /// array. A missing, non-array or mixed-type advertisement is treated
         /// as unsupported: the caller must never assume the capability.
         /// </summary>
-        internal static bool SupportsPreflightSession(JsonElement info)
+        internal static bool SupportsPreflightSession(JsonElement info) =>
+            SupportsCapability(info, PreflightSessionCapability);
+
+        internal static bool SupportsLocalUpdateService(JsonElement info) =>
+            SupportsPreflightSession(info) && SupportsCapability(info, "local-update-v1");
+
+        private static bool SupportsCapability(JsonElement info, string capability)
         {
             if (info.ValueKind != JsonValueKind.Object ||
                 !info.TryGetProperty("capabilities", out JsonElement capabilities) ||
@@ -149,7 +155,7 @@ namespace FreedomInstaller.App
             {
                 if (entry.ValueKind != JsonValueKind.String)
                     return false;
-                if (string.Equals(entry.GetString(), PreflightSessionCapability, StringComparison.Ordinal))
+                if (string.Equals(entry.GetString(), capability, StringComparison.Ordinal))
                     advertised = true;
             }
 
