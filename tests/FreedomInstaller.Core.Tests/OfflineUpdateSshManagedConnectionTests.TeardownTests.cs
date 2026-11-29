@@ -105,7 +105,7 @@ public sealed partial class OfflineUpdateSshManagedConnectionTests
         // disconnects, or cleanup would queue behind the blocked writer.
         // The stall is armed only after connect and its own info exchange
         // completed, so this proves the interrupted RPC send rather than a
-        // bootstrap that never got its info frame written.
+        // connection that never got its info frame written.
         var hostKey = HostKey(44);
         var events = new List<string>();
         var input = new BlockingWriteStream(armed: false);
@@ -294,76 +294,6 @@ public sealed partial class OfflineUpdateSshManagedConnectionTests
     }
 
     [Fact]
-    public async Task SudoRun_PasswordWriteStallsPastTheCommandDeadline_ReportsTimeoutAndReleasesTheSocket()
-    {
-        // The fake stdin stands in for SSH.NET's password send under the
-        // session write lock: it ignores the caller's token and only returns
-        // once the exact socket is released. Nothing cancels this run, so the
-        // command's own remaining budget is the only bound left.
-        var hostKey = HostKey(48);
-        var events = new List<string>();
-        var input = new BlockingWriteStream();
-        var transport = new FakeTransport(hostKey)
-        {
-            ChannelFactory = command => PromptedSudoChannel(command, input, events),
-            SocketAbortFactory = () => new FakeSocketAbort(() =>
-            {
-                events.Add("socket-release");
-                input.Release();
-            }),
-        };
-
-        var run = OfflineUpdateSshSudo.RunAsync(
-            transport, "/bin/true", "topsecret", TimeSpan.FromSeconds(2), 4096, CancellationToken.None);
-
-        await input.WriteStarted.WaitAsync(TimeSpan.FromSeconds(10));
-
-        // The wait is strict but bounded: losing it means the deadline was
-        // never applied, and the test fails instead of hanging the run.
-        Assert.Same(run, await Task.WhenAny(run, Task.Delay(TimeSpan.FromSeconds(10))));
-
-        var error = await Assert.ThrowsAsync<TimeoutException>(() => run);
-
-        Assert.Equal("The sudo command did not finish in time.", error.Message);
-        Assert.DoesNotContain("topsecret", error.Message, StringComparison.Ordinal);
-        Assert.Equal(1, transport.SocketAbortCount);
-        AssertSocketReleasedBeforeChannelCancel(events);
-    }
-
-    [Fact]
-    public async Task SudoRun_PasswordWriteCancelledByCaller_ReportsCancellationNotTheDeadline()
-    {
-        // The same stalled send must still surface the caller's cancellation,
-        // not the command's deadline: the budget here is far longer than the
-        // test, so only the token can end the handshake.
-        var hostKey = HostKey(49);
-        var events = new List<string>();
-        var input = new BlockingWriteStream();
-        var transport = new FakeTransport(hostKey)
-        {
-            ChannelFactory = command => PromptedSudoChannel(command, input, events),
-            SocketAbortFactory = () => new FakeSocketAbort(() =>
-            {
-                events.Add("socket-release");
-                input.Release();
-            }),
-        };
-        using var cancelled = new CancellationTokenSource();
-
-        var run = OfflineUpdateSshSudo.RunAsync(
-            transport, "/bin/true", "topsecret", TimeSpan.FromSeconds(30), 4096, cancelled.Token);
-
-        await input.WriteStarted.WaitAsync(TimeSpan.FromSeconds(10));
-        cancelled.Cancel();
-
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => run.WaitAsync(TimeSpan.FromSeconds(10)));
-
-        Assert.Equal(1, transport.SocketAbortCount);
-        AssertSocketReleasedBeforeChannelCancel(events);
-    }
-
-    [Fact]
     public async Task StartUpdater_PasswordFlushStallsPastTheStartupDeadline_ReportsTimeoutAndReleasesTheSocket()
     {
         // The write reaches the peer but the flush never returns on its own.
@@ -405,28 +335,4 @@ public sealed partial class OfflineUpdateSshManagedConnectionTests
         AssertSocketReleasedBeforeChannelCancel(events);
     }
 
-    [Fact]
-    public async Task SudoRun_CompletedProbe_KeepsTheTransportAndNeverReleasesTheSocket()
-    {
-        // A probe that completed, even with its own exit status, must leave the
-        // reusable session alone: only the disposable command is released.
-        var transport = new FakeTransport(HostKey(47))
-        {
-            ChannelFactory = _ => new FakeChannel("installed", gaiteOutputOnPassword: false, exited: true),
-        };
-
-        var result = await OfflineUpdateSshSudo.RunAsync(
-            transport,
-            "/bin/true",
-            password: "topsecret",
-            TimeSpan.FromSeconds(5),
-            4096,
-            CancellationToken.None);
-
-        Assert.Equal(0, result.ExitStatus);
-        Assert.Equal("installed", result.StandardOutput);
-        Assert.Equal(0, transport.SocketAbortCount);
-        Assert.Equal(0, transport.DisposeCount);
-        Assert.True(transport.LastChannel!.Disposed);
-    }
 }

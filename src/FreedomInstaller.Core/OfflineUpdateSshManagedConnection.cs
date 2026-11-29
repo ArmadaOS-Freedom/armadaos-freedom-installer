@@ -4,32 +4,6 @@ namespace FreedomInstaller.Core;
 
 public readonly record struct OfflineUpdateSshHostKey(string KeyType, byte[] KeyBlob);
 
-public sealed record OfflineUpdateSshCommandResult(int ExitStatus, string StandardOutput, string StandardError)
-{
-    public bool Succeeded => ExitStatus == 0;
-}
-
-/// <summary>
-/// Authenticated operations available to the bootstrap component. Command
-/// arguments are validated and quoted. Sudo uses an explicit stderr prompt
-/// handshake: the password is written at most once and only after the unique
-/// prompt marker is observed.
-/// </summary>
-public interface IOfflineUpdateManagedSession
-{
-    Task<OfflineUpdateSshCommandResult> ExecuteAsync(
-        string executablePath,
-        IReadOnlyList<string> arguments,
-        bool useSudo,
-        CancellationToken token = default);
-
-    Task UploadFileAsync(
-        string remotePath,
-        Stream content,
-        bool useSudo,
-        CancellationToken token = default);
-}
-
 internal readonly record struct OfflineUpdateSshProbeResult(int ExitStatus, string StandardOutput, string StandardError);
 
 internal interface IOfflineUpdateSshChannel : IDisposable
@@ -138,7 +112,6 @@ public sealed class OfflineUpdateSshManagedConnection : IOfflineUpdateConnection
     private readonly IOfflineUpdateSshTransport _transport;
     private readonly OfflineUpdateSshStartedUpdater _updater;
     private readonly OfflineUpdateRpcClient _rpc;
-    private readonly OfflineUpdateSshManagedSession _session;
     private readonly TimeSpan _teardownWatchdog;
     private readonly string _diagnostics;
     private int _disposed;
@@ -147,7 +120,6 @@ public sealed class OfflineUpdateSshManagedConnection : IOfflineUpdateConnection
         IOfflineUpdateSshTransport transport,
         OfflineUpdateSshStartedUpdater updater,
         OfflineUpdateRpcClient rpc,
-        OfflineUpdateSshManagedSession session,
         TimeSpan teardownWatchdog,
         string diagnostics,
         JsonElement deviceInfo)
@@ -155,7 +127,6 @@ public sealed class OfflineUpdateSshManagedConnection : IOfflineUpdateConnection
         _transport = transport;
         _updater = updater;
         _rpc = rpc;
-        _session = session;
         _teardownWatchdog = teardownWatchdog;
         _diagnostics = diagnostics;
         DeviceInfo = deviceInfo;
@@ -166,9 +137,6 @@ public sealed class OfflineUpdateSshManagedConnection : IOfflineUpdateConnection
     public JsonElement DeviceInfo { get; }
 
     public string Diagnostics => _diagnostics;
-
-    /// <summary>Authenticated session offered to an optional preparation callback.</summary>
-    public IOfflineUpdateManagedSession Session => _session;
 
     public static Task<OfflineUpdateSshManagedConnection> ConnectAsync(
         OfflineUpdateSshPasswordOptions options,
@@ -309,41 +277,9 @@ public sealed class OfflineUpdateSshManagedConnection : IOfflineUpdateConnection
             }
 
             var sudoPassword = root ? null : options.Password;
-            var session = new OfflineUpdateSshManagedSession(activeTransport, sudoPassword);
 
             try
             {
-                if (options.PrepareSessionAsync is { } prepare)
-                {
-                    try
-                    {
-                        await prepare(session, token).ConfigureAwait(false);
-                    }
-                    catch (OfflineUpdateBootstrapException ex)
-                    {
-                        throw new OfflineUpdateSshManagedException(
-                            ex.Reason switch
-                            {
-                                OfflineUpdateBootstrapFailure.SudoUnavailable => OfflineUpdateSshManagedFailure.SudoUnavailable,
-                                OfflineUpdateBootstrapFailure.DescriptorMigrationFailed => OfflineUpdateSshManagedFailure.DescriptorMigration,
-                                _ => OfflineUpdateSshManagedFailure.Bootstrap,
-                            },
-                            ex.Message,
-                            ex);
-                    }
-                    finally
-                    {
-                        // The preparation callback is the only place that may
-                        // need the elevation secret. Drop it before the updater
-                        // RPC starts.
-                        session.ClearSecret();
-                    }
-                }
-
-                // No preparation callback also means no later consumer of the
-                // elevation secret.
-                session.ClearSecret();
-
                 updater = await OfflineUpdateSshSudo
                     .StartUpdaterAsync(
                         activeTransport,
@@ -391,7 +327,6 @@ public sealed class OfflineUpdateSshManagedConnection : IOfflineUpdateConnection
                     activeTransport,
                     updater,
                     createdRpc,
-                    session,
                     teardownWatchdog,
                     diagnostics,
                     info.Clone());

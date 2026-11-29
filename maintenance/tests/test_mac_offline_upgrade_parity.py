@@ -99,7 +99,7 @@ def _messages(paths):
 def _shared_calls(paths):
     """Calls into Core and into the shared state helpers: the decisions the page delegates."""
     text = _code(paths)
-    calls = set(re.findall(r"(?<![.\w])((?:OfflineUpdate\w*|OfflineBootstrapAssets|PackageImporter)\.\w+)", text))
+    calls = set(re.findall(r"(?<![.\w])((?:OfflineUpdate\w*|PackageImporter)\.\w+)", text))
     calls |= {"transfer." + name for name in re.findall(r"_offlineTransfer!?\.(\w+)", text)}
     calls |= {"transfer." + name for name in re.findall(r"\btransfer\.(\w+)", text)}
     return calls

@@ -2,11 +2,6 @@ name: Build installer release
 
 on:
   workflow_dispatch:
-    inputs:
-      system_image_digest:
-        description: "Pinned ARM64 ArmadaOS image digest (sha256:...)"
-        required: true
-        type: string
 
 permissions:
   contents: read
@@ -36,4 +31,3 @@ jobs:
     uses: ./.github/workflows/release-installer.yml
     with:
       version: ${{ needs.version.outputs.release_version }}
-      system_image_digest: ${{ inputs.system_image_digest }}

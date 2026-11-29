@@ -616,7 +616,6 @@ internal sealed class UiText
         "Dynamic.OfflineUpdate.StateCompletionFailed" or
         "Dynamic.OfflineUpdate.StateCompletionMismatch" or
         "Dynamic.OfflineUpdate.StateCompletionUnverified" or
-        "Dynamic.OfflineUpdate.ErrorBootstrapFailed" or
         "Dynamic.OfflineUpdate.StatePreflightFailed" or
         "Dynamic.OfflineUpdate.ErrorPreflightFailed" => 1,
         "Dynamic.Diagnostics.Failure" or

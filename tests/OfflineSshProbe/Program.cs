@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -6,17 +5,7 @@ using FreedomInstaller.Core;
 
 namespace OfflineSshProbe;
 
-/// <summary>
-/// Opt-in verification harness. It uses the exact production managed
-/// connection and bootstrap coordinator. The bootstrap/probe step can install
-/// or replace the updater components on the tablet using the authorized sudo
-/// account, so this harness is not read-only. The info and preflight steps are
-/// read-only: preflight validates the signed document and writes neither an OS
-/// upgrade nor a partition. The harness has no calls to prepare, execute or
-/// restart an upgrade. A requested preflight is reported with the same
-/// canonical pass contract as the installer UI, and a failed check makes the
-/// run fail instead of reporting ok.
-/// </summary>
+/// <summary>Opt-in, read-only check of the tablet update service and signed package preflight.</summary>
 internal static class Program
 {
     private static async Task<int> Main(string[] args)
@@ -72,19 +61,7 @@ internal static class Program
     private static async Task<(JsonObject Output, bool PreflightPassed)> RunAsync(
         Options options, CancellationToken token)
     {
-        var bundleSha256 = ComputeSha256(options.BundlePath);
-        var scriptPath = Path.GetFullPath(options.ScriptPath);
-        var bundlePath = Path.GetFullPath(options.BundlePath);
-        var bootstrap = new OfflineUpdateBootstrapCoordinator(
-            () => File.OpenRead(scriptPath),
-            () => File.OpenRead(bundlePath),
-            bundleSha256,
-            BundleManifestVersion.Read(bundlePath),
-            new HarnessProgress(),
-            useSudoForInstall: !string.Equals(options.User, "root", StringComparison.Ordinal));
-
         var password = options.Password;
-        OfflineUpdateBootstrapResult? bootstrapResult = null;
         var managed = new OfflineUpdateSshPasswordOptions(
             options.Host,
             options.Port,
@@ -96,10 +73,6 @@ internal static class Program
             ExpectedHostFingerprint = options.ExpectedFingerprint,
             ApproveHostKey = (_, _) => Task.FromResult(false),
             ConnectTimeout = TimeSpan.FromSeconds(30),
-            PrepareSessionAsync = async (session, ct) =>
-            {
-                bootstrapResult = await bootstrap.EnsureAsync(session, ct);
-            },
         };
 
         IOfflineUpdateConnection connection;
@@ -123,32 +96,6 @@ internal static class Program
                 ["port"] = options.Port,
                 ["info"] = JsonNode.Parse(connection.DeviceInfo.GetRawText()),
             };
-
-            if (bootstrapResult is { } result)
-            {
-                // Evidence from the same production coordinator the application
-                // uses. The bootstrap may have installed or replaced the updater
-                // components with sudo; the harness still never prepares,
-                // executes or restarts an OS upgrade.
-                var missingDependencies = new JsonArray();
-                foreach (var value in result.Probe.MissingDependencies)
-                    missingDependencies.Add(value);
-                var missingUpdaterFiles = new JsonArray();
-                foreach (var value in result.Probe.Updater.Missing)
-                    missingUpdaterFiles.Add(value);
-
-                output["bootstrap"] = new JsonObject
-                {
-                    ["deployed"] = result.Deployed,
-                    ["connectionReady"] = result.Probe.Connection.Ready,
-                    ["upgradeEligible"] = result.Probe.Upgrade.Eligible,
-                    ["updaterEntryPresent"] = result.Probe.Updater.EntryPresent,
-                    ["updaterVersion"] = result.Probe.Updater.Version,
-                    ["updaterCapable"] = result.Probe.Updater.Capable,
-                    ["missingDependencies"] = missingDependencies,
-                    ["missingUpdaterFiles"] = missingUpdaterFiles,
-                };
-            }
 
             if (options.DescriptorPath is not null && options.SignaturePath is not null)
             {
@@ -212,20 +159,11 @@ internal static class Program
         }
     }
 
-    private static string ComputeSha256(string path)
-    {
-        using var stream = File.OpenRead(path);
-        using var hash = SHA256.Create();
-        return Convert.ToHexStringLower(hash.ComputeHash(stream));
-    }
-
     private static Options? ParseArguments(string[] args)
     {
         string? host = null;
         string? output = null;
         string? trust = null;
-        string? script = null;
-        string? bundle = null;
         string? fingerprint = null;
         string? bind = null;
         string? user = null;
@@ -257,12 +195,6 @@ internal static class Program
                 case "--trust" when i + 1 < args.Length:
                     trust = args[++i];
                     break;
-                case "--script" when i + 1 < args.Length:
-                    script = args[++i];
-                    break;
-                case "--bundle" when i + 1 < args.Length:
-                    bundle = args[++i];
-                    break;
                 case "--user" when i + 1 < args.Length:
                     user = args[++i];
                     break;
@@ -283,15 +215,10 @@ internal static class Program
         if (string.IsNullOrWhiteSpace(host) ||
             string.IsNullOrWhiteSpace(output) ||
             string.IsNullOrWhiteSpace(trust) ||
-            string.IsNullOrWhiteSpace(script) ||
-            string.IsNullOrWhiteSpace(bundle) ||
             string.IsNullOrWhiteSpace(fingerprint))
         {
             return null;
         }
-
-        if (!File.Exists(script) || !File.Exists(bundle))
-            return null;
 
         if ((descriptor is null) != (signature is null))
             return null;
@@ -326,8 +253,6 @@ internal static class Program
             fingerprint,
             Path.GetFullPath(output),
             Path.GetFullPath(trust),
-            Path.GetFullPath(script),
-            Path.GetFullPath(bundle),
             descriptor is null ? null : Path.GetFullPath(descriptor),
             signature is null ? null : Path.GetFullPath(signature!));
     }
@@ -336,18 +261,8 @@ internal static class Program
     {
         Console.Error.WriteLine(
             "OfflineSshProbe --host HOST [--port 22] [--bind USB_LOCAL_IP] " +
-            "--fingerprint SHA256:... --trust DIR --script FILE --bundle FILE --output FILE " +
+            "--fingerprint SHA256:... --trust DIR --output FILE " +
             "[--user NAME --password-stdin] [--descriptor FILE --signature FILE]");
-        Console.Error.WriteLine(
-            "This harness runs service bootstrap/probe (which may install or replace the updater components " +
-            "using the authorized sudo account), info and read-only preflight. Preflight writes neither an OS " +
-            "upgrade nor a partition, and the harness never prepares, executes or restarts an upgrade.");
-    }
-
-    private sealed class HarnessProgress : IProgress<OfflineUpdateBootstrapProgress>
-    {
-        public void Report(OfflineUpdateBootstrapProgress value) =>
-            Console.Error.WriteLine("bootstrap: " + value.Phase + (value.Detail is null ? string.Empty : " (" + value.Detail + ")"));
     }
 
     private sealed record Options(
@@ -359,8 +274,6 @@ internal static class Program
         string ExpectedFingerprint,
         string OutputPath,
         string TrustDirectory,
-        string ScriptPath,
-        string BundlePath,
         string? DescriptorPath,
         string? SignaturePath)
     {

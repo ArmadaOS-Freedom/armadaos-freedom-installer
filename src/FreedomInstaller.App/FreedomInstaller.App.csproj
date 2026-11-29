@@ -45,33 +45,6 @@
                       WithCulture="false" />
   </ItemGroup>
 
-  <!-- Required offline-updater bootstrap inputs for any PublishSingleFile
-       build: a standalone Python bootstrap script and the compressed ARM64
-       updater bundle. They are explicit build inputs, embedded byte-for-byte
-       under fixed logical names and never downloaded or regenerated here.
-       The publish gate below rejects a build that omits either. A
-       prepare-only props file may omit them; developer and test builds that
-       do not set PublishSingleFile may omit them as well. -->
-  <ItemGroup Condition="'$(BundledOfflineBootstrapScript)' != '' and Exists('$(BundledOfflineBootstrapScript)')">
-    <EmbeddedResource Include="$(BundledOfflineBootstrapScript)"
-                      LogicalName="FreedomInstaller.OfflineBootstrap.Script.py"
-                      WithCulture="false" />
-  </ItemGroup>
-
-  <ItemGroup Condition="'$(BundledOfflineUpdaterBundle)' != '' and Exists('$(BundledOfflineUpdaterBundle)')">
-    <EmbeddedResource Include="$(BundledOfflineUpdaterBundle)"
-                      LogicalName="FreedomInstaller.OfflineBootstrap.Updater.tar.gz"
-                      WithCulture="false" />
-  </ItemGroup>
-
-  <!-- Version of the embedded updater bundle manifest. maintenance/build_installer.py
-       reads it from the validated manifest and passes it through the generated
-       props, so the coordinator never hardcodes a bundle version. -->
-  <ItemGroup Condition="'$(BundledOfflineUpdaterVersion)' != ''">
-    <AssemblyMetadata Include="BundledOfflineUpdaterVersion"
-                      Value="$(BundledOfflineUpdaterVersion)" />
-  </ItemGroup>
-
   <!-- Internal-install direct Android-erase opt-in: the WPF app enables the direct matcher
        only when the private MSBuild property pair is supplied. The two properties must be
        present together and produce paired AssemblyMetadata; a lone or blank value embeds
@@ -226,26 +199,6 @@
     <Error Condition="'$(PublishSingleFile)' == 'true' and '$(BundledQualcommDriverArchive)' != '' and !Exists('$(BundledQualcommDriverArchive)')"
            Code="FRDM1024"
            Text="BundledQualcommDriverArchive '$(BundledQualcommDriverArchive)' does not exist. Point it at the existing Qualcomm USB driver pack archive; the build never downloads or generates it." />
-    <!-- Every real PublishSingleFile build must embed both offline update
-         assets; omitting either produces a broken EXE. A prepare-only props
-         file does not publish a single EXE, and builds without
-         PublishSingleFile are unaffected. The "present but missing on disk"
-         cases remain FRDM1028 and FRDM1030. -->
-    <Error Condition="'$(PublishSingleFile)' == 'true' and '$(BundledOfflineBootstrapScript)' == ''"
-           Code="FRDM1027"
-           Text="BundledOfflineBootstrapScript is not set. A PublishSingleFile build must embed both offline update assets; supply it together with BundledOfflineUpdaterBundle via maintenance/build_installer.py. The build never downloads it." />
-    <Error Condition="'$(PublishSingleFile)' == 'true' and '$(BundledOfflineBootstrapScript)' != '' and !Exists('$(BundledOfflineBootstrapScript)')"
-           Code="FRDM1028"
-           Text="BundledOfflineBootstrapScript '$(BundledOfflineBootstrapScript)' does not exist. Point it at the existing armada-offline-bootstrap script; the build never downloads it." />
-    <Error Condition="'$(PublishSingleFile)' == 'true' and '$(BundledOfflineUpdaterBundle)' == ''"
-           Code="FRDM1029"
-           Text="BundledOfflineUpdaterBundle is not set. A PublishSingleFile build must embed both offline update assets; supply it together with BundledOfflineBootstrapScript via maintenance/build_installer.py. The build never downloads it." />
-    <Error Condition="'$(PublishSingleFile)' == 'true' and '$(BundledOfflineUpdaterBundle)' != '' and !Exists('$(BundledOfflineUpdaterBundle)')"
-           Code="FRDM1030"
-           Text="BundledOfflineUpdaterBundle '$(BundledOfflineUpdaterBundle)' does not exist. Point it at the existing armada-offline-updater.tar.gz bundle; the build never downloads it." />
-    <Error Condition="'$(PublishSingleFile)' == 'true' and '$(BundledOfflineUpdaterBundle)' != '' and '$(BundledOfflineUpdaterVersion)' == ''"
-           Code="FRDM1031"
-           Text="BundledOfflineUpdaterVersion is not set. It must come from the validated updater bundle manifest via maintenance/build_installer.py; the install receipt and post-install check are never validated against a hardcoded version." />
   </Target>
 
 </Project>
