@@ -853,13 +853,29 @@ internal sealed partial class InternalInstallPreparationContext : IDisposable
             }
             else if (preservedProfile && directAblProof is null)
             {
-                // An OEM root on a model without a GBL route: only the pinned AOSP-capable ABL could make the
-                // resigned chain acceptable, and this run has no such proof.
-                throw new InvalidOperationException(
-                    "requires-compatible-bootloader: a " + profile.Model + " source vbmeta root is not the AOSP signing "
-                    + "key, and no AOSP-capable ABL proof applies (the bootloader must be locked and this build "
-                    + "must embed " + (PinnedAospAbl.ForModel(profile.Model)?.BuildProperty ?? "the pinned ABL")
-                    + "). No partitions were written.");
+                if (deviceCheck.FastbootLockState == BootloaderState.Unlocked)
+                {
+                    // Unlocked BL: ABL replacement proceeds via the GBL path; same as non-preservedProfile models.
+                    // No AOSP-capable ABL proof is required because the user has accepted the full 9008 backup/restore safety net.
+                    gblInputs = await PrepareDirectGblInputsAsync(
+                        deviceCheck.CurrentSlot,
+                        deviceCheck.FastbootLockState,
+                        sourceSlots,
+                        backupFacts,
+                        evidenceDirectory,
+                        claims,
+                        cancellationToken).ConfigureAwait(false);
+                }
+                else
+                {
+                    // An OEM root on a model without a GBL route: only the pinned AOSP-capable ABL could make the
+                    // resigned chain acceptable, and this run has no such proof.
+                    throw new InvalidOperationException(
+                        "requires-compatible-bootloader: a " + profile.Model + " source vbmeta root is not the AOSP signing "
+                        + "key, and no AOSP-capable ABL proof applies (the bootloader must be locked and this build "
+                        + "must embed " + (PinnedAospAbl.ForModel(profile.Model)?.BuildProperty ?? "the pinned ABL")
+                        + "). No partitions were written.");
+                }
             }
             else if (directAblProof is null)
             {
@@ -870,8 +886,7 @@ internal sealed partial class InternalInstallPreparationContext : IDisposable
                     backupFacts,
                     evidenceDirectory,
                     claims,
-                    cancellationToken,
-                    allowBundledAblReplacement: true).ConfigureAwait(false);
+                    cancellationToken).ConfigureAwait(false);
             }
 
             if (pendingProjectOnlyInactiveB

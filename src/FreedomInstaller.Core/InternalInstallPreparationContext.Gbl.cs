@@ -489,20 +489,16 @@ internal sealed partial class InternalInstallPreparationContext
         BackupFacts backup,
         string evidenceDirectory,
         List<HeldClaim> claims,
-        CancellationToken ct,
-        bool allowBundledAblReplacement = false)
+        CancellationToken ct)
     {
-        if (fastbootLockState == BootloaderState.Unlocked)
-        {
-            ct.ThrowIfCancellationRequested();
-            return null;
-        }
 
-        if (fastbootLockState is not (BootloaderState.Locked or BootloaderState.Unknown))
+        // ABL replacement proceeds for all supported models regardless of bootloader lock state.
+        // Only truly undefined enum values beyond the three known states are refused.
+        if (fastbootLockState is not (BootloaderState.Locked or BootloaderState.Unknown or BootloaderState.Unlocked))
         {
             throw new InvalidOperationException(
-                "requires-compatible-bootloader: only the defined Locked or Unknown lock facts continue the GBL "
-                + "algorithm; an undefined BootloaderState value is refused.");
+                "requires-compatible-bootloader: unexpected BootloaderState value " + fastbootLockState.ToString()
+                + "; only Locked, Unknown and Unlocked are defined.");
         }
 
         ct.ThrowIfCancellationRequested();
@@ -546,10 +542,10 @@ internal sealed partial class InternalInstallPreparationContext
             return null;
         }
 
-        bool canReplaceWithPinned088 = allowBundledAblReplacement
-            && fastbootLockState == BootloaderState.Locked
-            && string.Equals(backup.Model, "TB323FU", StringComparison.Ordinal)
-            && Tb323fuAbl088Assets.IsBundled;
+        bool canReplaceWithPinned088 =
+            (string.Equals(backup.Model, "TB322FC", StringComparison.Ordinal) && Tb322fcAbl188Assets.IsBundled)
+            || (string.Equals(backup.Model, "TB323FU", StringComparison.Ordinal) && Tb323fuAbl088Assets.IsBundled)
+            || (string.Equals(backup.Model, "TB710FU", StringComparison.Ordinal) && Tb710fuAbl279Assets.IsBundled);
         int initialClaimCount = claims.Count;
         VerifiedEdlFile? stagedReplacement = null;
         GblAblBytes? replacementAblBytes = null;
