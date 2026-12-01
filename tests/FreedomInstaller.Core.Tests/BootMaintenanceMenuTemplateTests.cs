@@ -39,7 +39,17 @@ public sealed class BootMaintenanceMenuTemplateTests : IClassFixture<EdlRawGblEn
         ?? throw new InvalidOperationException("RepackEnvelopeAsync was not found");
 
     private static readonly MethodInfo ExportBaseMethod = typeof(InternalSlotMaterialReader).GetMethod(
-        "AnalyzeAndExportBaseAsync", BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static)
+        "AnalyzeAndExportBaseAsync", BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static,
+        [
+            typeof(string),
+            typeof(VerifiedEdlFile),
+            typeof(VerifiedEdlFile),
+            typeof(VerifiedEdlFile),
+            typeof(VerifiedEdlFile),
+            typeof(VerifiedEdlFile),
+            typeof(string),
+            typeof(CancellationToken),
+        ])
         ?? throw new InvalidOperationException("AnalyzeAndExportBaseAsync was not found");
 
     private readonly EdlRawGblEnvelopeTests.SharedFixture fx;
