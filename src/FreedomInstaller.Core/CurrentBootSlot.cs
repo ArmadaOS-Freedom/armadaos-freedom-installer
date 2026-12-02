@@ -207,7 +207,7 @@ public static class CurrentBootSlot
     internal static (string Slot, int BootLun) ResolveGlobalRestoreTarget(
         string model, IReadOnlyDictionary<int, GptTable> tables, byte[] miscControl)
     {
-        if (model is not ("TB322FC" or "TB323FU"))
+        if (model is not ("TB322FC" or "TB323FU" or "TB710FU"))
             throw GlobalEdlRestoreProblem.BootMapping.Error("boot-slot-control-invalid: no verified UFS boot unit mapping for " + model);
 
         GptTable table = tables[FindBootLun(tables)];
@@ -223,8 +223,10 @@ public static class CurrentBootSlot
 
         string slot = gpt ?? misc ?? throw new InvalidDataException(
             "boot-slot-control-invalid: the archive does not identify an active Android boot slot.");
-        // On the supported Y700 G4/G5 profiles Boot LU A is physical LUN1, Boot LU B is
-        // physical LUN2. Validate both archived XBL locations before authorizing this mapping.
+        // On the supported Y700 G4/G5 and TB710FU profiles Boot LU A is physical LUN1, Boot LU B is
+        // physical LUN2 (TB710FU: measured 495 GPT; Lenovo's stock flash selects boot unit 1 with
+        // xbl_a on LUN1). Validate both archived XBL locations before authorizing this mapping.
+        // TB710FU global restore itself stays behind DeviceModelRoutes.RequireWriteRoute.
         int bootLuA = FindPartitionLun(tables, "xbl_a");
         int bootLuB = FindPartitionLun(tables, "xbl_b");
         if (bootLuA != 1 || bootLuB != 2)
