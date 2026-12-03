@@ -1,4 +1,11 @@
 {
+  "Dynamic.SingleInstance.Title": "ArmadaOS Freedom 安装助手",
+  "Dynamic.SingleInstance.Prompt": "安装助手已在运行。要保留原窗口，还是关闭它并打开此版本？",
+  "Dynamic.SingleInstance.Keep": "保留原窗口",
+  "Dynamic.SingleInstance.Acknowledge": "知道了",
+  "Dynamic.SingleInstance.Replace": "关闭原窗口并打开此版本",
+  "Dynamic.SingleInstance.Busy": "原窗口正在执行任务，或正在等待你处理当前步骤。请回到原窗口，完成或退出当前步骤后再试。",
+  "Dynamic.SingleInstance.Unavailable": "无法确认这台电脑上的安装助手已经退出。请先关闭已打开的安装助手，再重新打开此版本。如果安装助手在其他账户中运行，请先在那个账户中退出。",
   "Dynamic.BootMaintenance.Repair.RiskAbl": "我确认将修补当前安卓 boot，并按上方清单恢复本机原始备份中的兼容 ABL、重新签署引导校验链。安卓和 Linux 的数据与分区保持不变，不初始化安卓。",
   "Dynamic.Diagnostics.Export": "导出诊断包",
   "Dynamic.Diagnostics.Options": "诊断选项",

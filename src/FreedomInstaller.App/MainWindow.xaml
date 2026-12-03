@@ -12,7 +12,7 @@
         Icon="{DynamicResource ArmadaBrandMark}"
         Background="{DynamicResource CanvasBrush}"
         Foreground="{DynamicResource InkBrush}"
-        FontFamily="Microsoft YaHei UI, Segoe UI, Arial"
+        FontFamily="{DynamicResource InstallerWindowFont}"
         TextOptions.TextFormattingMode="Display"
         UseLayoutRounding="True"
         SnapsToDevicePixels="True">
@@ -22,33 +22,10 @@
         Themes/Dark.xaml 两份字典提供，键名一一对应，切换时整体生效。
     -->
     <Window.Resources>
-
-        <!--
-            仓库风帆标记：两条路径原样取自 .github/assets/armada-mark-black.svg / armada-mark-white.svg
-            （viewBox 0 0 512 512，作者 Rax）。外层透明矩形把范围固定为 512×512，缩放时比例不变。
-            纯 WPF 矢量，随主题用 InkBrush 着色，窗口图标也引用同一资源。
-        -->
-        <DrawingImage x:Key="ArmadaBrandMark">
-            <DrawingImage.Drawing>
-                <DrawingGroup>
-                    <GeometryDrawing Brush="Transparent">
-                        <GeometryDrawing.Geometry>
-                            <RectangleGeometry Rect="0,0,512,512" />
-                        </GeometryDrawing.Geometry>
-                    </GeometryDrawing>
-                    <GeometryDrawing Brush="{DynamicResource InkBrush}">
-                        <GeometryDrawing.Geometry>
-                            <PathGeometry Figures="M316.315 63.5C324.671 102.812 329.069 143.587 329.069 185.389C329.069 256.56 316.323 324.753 292.994 387.813C280.821 386.354 268.43 385.603 255.863 385.603C201.724 385.603 150.84 399.54 106.604 424.022C213.937 333.588 290.014 207.24 316.315 63.5Z" />
-                        </GeometryDrawing.Geometry>
-                    </GeometryDrawing>
-                    <GeometryDrawing Brush="{DynamicResource InkBrush}">
-                        <GeometryDrawing.Geometry>
-                            <PathGeometry Figures="M356.398 169.27C377.349 214.386 389.045 264.671 389.045 317.689C389.045 349.698 384.781 380.71 376.793 410.191C356.908 401.716 335.953 395.269 314.186 391.106C341.415 323.756 356.411 250.15 356.411 173.041C356.411 171.783 356.406 170.526 356.398 169.27Z" />
-                        </GeometryDrawing.Geometry>
-                    </GeometryDrawing>
-                </DrawingGroup>
-            </DrawingImage.Drawing>
-        </DrawingImage>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="Themes/WindowControls.xaml" />
+            </ResourceDictionary.MergedDictionaries>
 
         <!-- ===== 滚动条零件（日志与下拉列表里的滚动条也要跟着主题走） ===== -->
         <ControlTemplate x:Key="InvisibleRepeatButtonTemplate" TargetType="RepeatButton">
@@ -127,22 +104,9 @@
             <Setter Property="TextWrapping" Value="Wrap" />
         </Style>
 
-        <Style x:Key="H2Text" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="17" />
-            <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="Foreground" Value="{DynamicResource InkBrush}" />
-            <Setter Property="TextWrapping" Value="Wrap" />
-        </Style>
-
         <Style x:Key="BodyText" TargetType="TextBlock">
             <Setter Property="FontSize" Value="14" />
             <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
-            <Setter Property="TextWrapping" Value="Wrap" />
-        </Style>
-
-        <Style x:Key="BodyInkText" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="14" />
-            <Setter Property="Foreground" Value="{DynamicResource InkBrush}" />
             <Setter Property="TextWrapping" Value="Wrap" />
         </Style>
 
@@ -175,15 +139,6 @@
         </Style>
 
         <!-- ===== 容器 ===== -->
-        <Style x:Key="CardBorder" TargetType="Border">
-            <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource StrokeBrush}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="16" />
-            <Setter Property="Padding" Value="20" />
-            <Setter Property="Margin" Value="0,0,0,16" />
-        </Style>
-
         <Style x:Key="SoftPanel" TargetType="Border">
             <Setter Property="Background" Value="{DynamicResource SurfaceAltBrush}" />
             <Setter Property="BorderBrush" Value="{DynamicResource StrokeBrush}" />
@@ -194,85 +149,6 @@
         </Style>
 
         <!-- ===== 按钮 ===== -->
-        <Style x:Key="PrimaryButton" TargetType="Button">
-            <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
-            <Setter Property="Foreground" Value="{DynamicResource AccentInkBrush}" />
-            <Setter Property="FontSize" Value="14" />
-            <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="Padding" Value="22,10" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="Chrome"
-                                Background="{TemplateBinding Background}"
-                                BorderBrush="Transparent"
-                                BorderThickness="2"
-                                CornerRadius="11"
-                                Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource AccentHoverBrush}" />
-                            </Trigger>
-                            <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Chrome" Property="Opacity" Value="0.88" />
-                            </Trigger>
-                            <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource FocusBrush}" />
-                            </Trigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource SurfaceAltBrush}" />
-                                <Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource StrokeBrush}" />
-                                <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
-                                <Setter Property="Cursor" Value="Arrow" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <Style x:Key="SecondaryButton" TargetType="Button">
-            <Setter Property="Background" Value="{DynamicResource SurfaceAltBrush}" />
-            <Setter Property="Foreground" Value="{DynamicResource InkBrush}" />
-            <Setter Property="FontSize" Value="14" />
-            <Setter Property="Padding" Value="18,9" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="Chrome"
-                                Background="{TemplateBinding Background}"
-                                BorderBrush="{DynamicResource StrokeBrush}"
-                                BorderThickness="1"
-                                CornerRadius="11"
-                                Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource HoverBrush}" />
-                                <Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
-                            </Trigger>
-                            <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource FocusBrush}" />
-                                <Setter TargetName="Chrome" Property="BorderThickness" Value="2" />
-                            </Trigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource SurfaceAltBrush}" />
-                                <Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource StrokeBrush}" />
-                                <Setter TargetName="Chrome" Property="Opacity" Value="0.55" />
-                                <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
-                                <Setter Property="Cursor" Value="Arrow" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
         <Style x:Key="GhostButton" TargetType="Button">
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
@@ -750,6 +626,7 @@
             <Setter Property="Margin" Value="0,2,12,0" />
         </Style>
 
+        </ResourceDictionary>
     </Window.Resources>
 
     <Grid>

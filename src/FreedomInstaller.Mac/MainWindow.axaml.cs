@@ -314,6 +314,22 @@ public partial class MainWindow : Window
     private bool _closeConfirmed;
     private bool _closePromptActive;
 
+    internal async Task<bool> RequestReplacementCloseAsync() =>
+        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            if (_busy || HasLiveDeviceSession || _internalInstallExecutionActive || _offlineUpgradeActive ||
+                _offlineUpgradeCloseInProgress || _closePromptActive || OwnedWindows.Count != 0 ||
+                _preparationFailureLogsFlushing || !_preparationFailureLogWrites.IsCompleted ||
+                !EnvironmentCheckButton.IsEnabled)
+            {
+                return false;
+            }
+
+            Close();
+            // An idle SSH session can finish its normal disconnect asynchronously before closing.
+            return !IsVisible || _closeConfirmed || _offlineUpgradeCloseInProgress;
+        });
+
     /// <summary>
     /// While a write or any other device step runs the window refuses to close; while only a 9008 session is
     /// open it asks first, like the WPF window. Backups and evidence are never deleted on close.

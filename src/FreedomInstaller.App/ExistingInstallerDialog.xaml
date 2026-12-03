@@ -1,0 +1,33 @@
+<Window x:Class="FreedomInstaller.App.ExistingInstallerDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:ClassModifier="internal" WindowStartupLocation="CenterScreen" ResizeMode="NoResize"
+        SizeToContent="WidthAndHeight" Icon="{DynamicResource ArmadaBrandMark}"
+        Background="{DynamicResource CanvasBrush}" Foreground="{DynamicResource InkBrush}"
+        FontFamily="{DynamicResource InstallerWindowFont}" TextOptions.TextFormattingMode="Display"
+        UseLayoutRounding="True" SnapsToDevicePixels="True"
+        FocusManager.FocusedElement="{Binding ElementName=KeepButton}">
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="Themes/WindowControls.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </Window.Resources>
+    <Border Style="{StaticResource CardBorder}" Margin="16" MinWidth="448">
+        <StackPanel>
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                <Image Source="{StaticResource ArmadaBrandMark}" Width="30" Height="30" Margin="0,0,8,0" />
+                <TextBlock Text="{Binding Title, RelativeSource={RelativeSource AncestorType=Window}}"
+                           Style="{StaticResource H2Text}" VerticalAlignment="Center" />
+            </StackPanel>
+            <TextBlock x:Name="PromptText" Style="{StaticResource BodyInkText}" MaxWidth="496"
+                       HorizontalAlignment="Left" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
+                <Button x:Name="KeepButton" Style="{StaticResource PrimaryButton}" IsDefault="True" IsCancel="True" />
+                <Button x:Name="ReplaceButton" Style="{StaticResource SecondaryButton}"
+                        Margin="8,0,0,0" Click="ReplaceExisting" />
+            </StackPanel>
+        </StackPanel>
+    </Border>
+</Window>

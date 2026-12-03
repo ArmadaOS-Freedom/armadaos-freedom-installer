@@ -4,6 +4,8 @@
     <TargetFramework>net10.0</TargetFramework>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
+    <!-- The test-only entry point runs the installer lock in independent child processes. -->
+    <GenerateProgramFile>false</GenerateProgramFile>
     <RootNamespace>FreedomInstaller.Core.Tests</RootNamespace>
     <AssemblyName>FreedomInstaller.Core.Tests</AssemblyName>
   </PropertyGroup>
