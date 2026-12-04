@@ -797,8 +797,9 @@ internal sealed partial class InternalInstallPreparationContext : IDisposable
             bool preservedRoute = preservedProfile
                 && !await AnyDirectSourceRootIsOemAsync(sourceSlots, backupFacts, cancellationToken).ConfigureAwait(false);
 
-            // A locked model with a pinned AOSP-capable ABL (TB322FC 188, TB710FU 279) is classified from the
-            // effective (primary) AVB key of its live ABL. Slots whose primary key is AOSP keep their ABL; only
+            // A locked or unlocked model with a pinned AOSP-capable ABL (TB322FC 188, TB710FU 279) is classified
+            // from the effective (primary) AVB key of its live ABL. The replacement uses this model's own pinned
+            // loader and never the TB323FU GBL 088 route below. Slots whose primary key is AOSP keep their ABL; only
             // slots whose primary key is not AOSP use the pinned loader. A secondary AOSP blob alone is not
             // acceptance. The asset is staged lazily, so an all-AOSP source never needs the optional build input.
             // A null proof leaves every existing path as is, and the boot-only route never reads ABL evidence it
@@ -808,7 +809,7 @@ internal sealed partial class InternalInstallPreparationContext : IDisposable
                 Func<CancellationToken, Task<VerifiedEdlFile?>>? pinnedAblProvider = null;
                 PinnedAospAbl? pinnedAbl = PinnedAospAbl.ForModel(profile.Model);
                 if (pinnedAbl is not null
-                    && deviceCheck.FastbootLockState == BootloaderState.Locked
+                    && PinnedAospAbl.ReplacesForLockState(deviceCheck.FastbootLockState)
                     && pinnedAbl.IsBundled)
                 {
                     pinnedAblProvider = async token =>
@@ -853,27 +854,16 @@ internal sealed partial class InternalInstallPreparationContext : IDisposable
             }
             else if (preservedProfile && directAblProof is null)
             {
-                if (deviceCheck.FastbootLockState == BootloaderState.Unlocked)
+                // No pinned proof for an OEM root on a model without a GBL route. An unlocked bootloader accepts
+                // the AOSP re-signed roots below without a loader change, as it did before the pinned loader
+                // existed, so a build without the optional asset keeps that path; it never enters the GBL gate
+                // of another model. A locked one could accept them only through the pinned AOSP-capable ABL.
+                if (deviceCheck.FastbootLockState != BootloaderState.Unlocked)
                 {
-                    // Unlocked BL: ABL replacement proceeds via the GBL path; same as non-preservedProfile models.
-                    // No AOSP-capable ABL proof is required because the user has accepted the full 9008 backup/restore safety net.
-                    gblInputs = await PrepareDirectGblInputsAsync(
-                        deviceCheck.CurrentSlot,
-                        deviceCheck.FastbootLockState,
-                        sourceSlots,
-                        backupFacts,
-                        evidenceDirectory,
-                        claims,
-                        cancellationToken).ConfigureAwait(false);
-                }
-                else
-                {
-                    // An OEM root on a model without a GBL route: only the pinned AOSP-capable ABL could make the
-                    // resigned chain acceptable, and this run has no such proof.
                     throw new InvalidOperationException(
-                        "requires-compatible-bootloader: a " + profile.Model + " source vbmeta root is not the AOSP signing "
-                        + "key, and no AOSP-capable ABL proof applies (the bootloader must be locked and this build "
-                        + "must embed " + (PinnedAospAbl.ForModel(profile.Model)?.BuildProperty ?? "the pinned ABL")
+                        "requires-compatible-bootloader: a " + profile.Model + " source vbmeta root is not the AOSP "
+                        + "signing key, and no AOSP-capable ABL proof applies (the bootloader must be locked and this "
+                        + "build must embed " + (PinnedAospAbl.ForModel(profile.Model)?.BuildProperty ?? "the pinned ABL")
                         + "). No partitions were written.");
                 }
             }
@@ -886,7 +876,8 @@ internal sealed partial class InternalInstallPreparationContext : IDisposable
                     backupFacts,
                     evidenceDirectory,
                     claims,
-                    cancellationToken).ConfigureAwait(false);
+                    cancellationToken,
+                    allowBundledAblReplacement: true).ConfigureAwait(false);
             }
 
             if (pendingProjectOnlyInactiveB
@@ -4926,7 +4917,11 @@ internal sealed partial class InternalInstallPreparationContext : IDisposable
         PinnedAospAbl asset = RequireDirectPinnedAbl();
         json.WriteStartObject("ablCompatibility");
         json.WriteString("kind", asset.Kind);
-        json.WriteString("reason", "locked-oem-root-aosp-resign-requires-aosp-capable-abl");
+        json.WriteString(
+            "reason",
+            _fastbootLockState == BootloaderState.Unlocked
+                ? "unlocked-oem-root-aosp-resign-uses-pinned-aosp-capable-abl"
+                : "locked-oem-root-aosp-resign-requires-aosp-capable-abl");
         json.WriteString("sourceFirmware", asset.SourceFirmware);
         json.WriteNumber("imageLength", asset.ImageLength);
         json.WriteString("imageSha256", asset.ImageSha256);

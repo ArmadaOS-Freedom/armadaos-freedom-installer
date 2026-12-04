@@ -128,7 +128,7 @@ internal sealed class BootMaintenanceAblRecovery : IDisposable
     }
 
     /// <summary>
-    /// First-install proof for a locked model that has a pinned AOSP-capable ABL (<see cref="PinnedAospAbl"/>:
+    /// First-install proof for a locked or unlocked model that has a pinned AOSP-capable ABL (<see cref="PinnedAospAbl"/>:
     /// TB322FC 188, TB710FU 279). Every selected source slot is classified from the effective (primary) AVB key
     /// of its current ABL. A slot whose primary key is AOSP keeps that live ABL; a slot whose primary key is not
     /// AOSP is replaced with the model's pinned loader. A secondary AOSP key blob is not evidence: the live
@@ -146,7 +146,7 @@ internal sealed class BootMaintenanceAblRecovery : IDisposable
         ArgumentNullException.ThrowIfNull(current);
         ArgumentNullException.ThrowIfNull(sourceSlots);
         PinnedAospAbl? asset = PinnedAospAbl.ForModel(current.Model);
-        if (asset is null || lockState != BootloaderState.Locked) return null;
+        if (asset is null || !PinnedAospAbl.ReplacesForLockState(lockState)) return null;
 
         // Only the distinct source slots this install actually reads are authenticated. A target mapped to the
         // current slot by the strict inactive-slot proof never touches the other physical slot's vbmeta, so a
@@ -295,7 +295,7 @@ internal sealed class BootMaintenanceAblRecovery : IDisposable
         ArgumentNullException.ThrowIfNull(currentVbmetaSha256);
         ArgumentNullException.ThrowIfNull(primaryAblKeySha256);
 
-        if (PinnedAospAbl.ForModel(model) is null || lockState != BootloaderState.Locked) return null;
+        if (PinnedAospAbl.ForModel(model) is null || !PinnedAospAbl.ReplacesForLockState(lockState)) return null;
 
         var selected = new SortedSet<string>(sourceSlots.Values, StringComparer.Ordinal);
         if (selected.Count == 0) return null;
@@ -358,7 +358,7 @@ internal sealed class BootMaintenanceAblRecovery : IDisposable
         ArgumentNullException.ThrowIfNull(aospPrimarySlots);
 
         PinnedAospAbl? asset = PinnedAospAbl.ForModel(model);
-        if (asset is null || lockState != BootloaderState.Locked) return null;
+        if (asset is null || !PinnedAospAbl.ReplacesForLockState(lockState)) return null;
 
         var selected = new SortedSet<string>(sourceSlots.Values, StringComparer.Ordinal);
         if (selected.Count == 0) return null;
@@ -450,7 +450,7 @@ internal sealed class BootMaintenanceAblRecovery : IDisposable
         }
 
         // Direct proof: it was created from this backup's own vbmeta facts, so binding re-reads them.
-        if (state != BootloaderState.Locked || backup.Model != _model
+        if (!PinnedAospAbl.ReplacesForLockState(state) || backup.Model != _model
             || sourceSlots.Values.Distinct(StringComparer.Ordinal).Any(slot => !_rootKeys.ContainsKey(slot)))
             throw new InvalidDataException("direct-abl-binding: the AOSP re-sign proof does not belong to this backup.");
 

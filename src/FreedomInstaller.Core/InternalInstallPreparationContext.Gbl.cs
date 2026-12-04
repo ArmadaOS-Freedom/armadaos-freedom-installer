@@ -489,16 +489,29 @@ internal sealed partial class InternalInstallPreparationContext
         BackupFacts backup,
         string evidenceDirectory,
         List<HeldClaim> claims,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool allowBundledAblReplacement = false)
     {
+        // Only TB323FU has a GBL replacement loader (088), and only the direct install opts into it. TB322FC and
+        // TB710FU replace their ABL through their own pinned AOSP-capable loader before this gate, never here.
+        bool canReplaceWithPinned088 = allowBundledAblReplacement
+            && fastbootLockState is (BootloaderState.Locked or BootloaderState.Unlocked)
+            && string.Equals(backup.Model, "TB323FU", StringComparison.Ordinal)
+            && Tb323fuAbl088Assets.IsBundled;
 
-        // ABL replacement proceeds for all supported models regardless of bootloader lock state.
-        // Only truly undefined enum values beyond the three known states are refused.
+        // An unlocked bootloader accepts the AOSP re-signed chain, so without the 088 replacement it keeps that
+        // path (a null result) and never depends on the optional asset.
+        if (fastbootLockState == BootloaderState.Unlocked && !canReplaceWithPinned088)
+        {
+            ct.ThrowIfCancellationRequested();
+            return null;
+        }
+
         if (fastbootLockState is not (BootloaderState.Locked or BootloaderState.Unknown or BootloaderState.Unlocked))
         {
             throw new InvalidOperationException(
-                "requires-compatible-bootloader: unexpected BootloaderState value " + fastbootLockState.ToString()
-                + "; only Locked, Unknown and Unlocked are defined.");
+                "requires-compatible-bootloader: only the defined Locked, Unknown or Unlocked lock facts continue the "
+                + "GBL algorithm; an undefined BootloaderState value is refused.");
         }
 
         ct.ThrowIfCancellationRequested();
@@ -542,10 +555,6 @@ internal sealed partial class InternalInstallPreparationContext
             return null;
         }
 
-        bool canReplaceWithPinned088 =
-            (string.Equals(backup.Model, "TB322FC", StringComparison.Ordinal) && Tb322fcAbl188Assets.IsBundled)
-            || (string.Equals(backup.Model, "TB323FU", StringComparison.Ordinal) && Tb323fuAbl088Assets.IsBundled)
-            || (string.Equals(backup.Model, "TB710FU", StringComparison.Ordinal) && Tb710fuAbl279Assets.IsBundled);
         int initialClaimCount = claims.Count;
         VerifiedEdlFile? stagedReplacement = null;
         GblAblBytes? replacementAblBytes = null;

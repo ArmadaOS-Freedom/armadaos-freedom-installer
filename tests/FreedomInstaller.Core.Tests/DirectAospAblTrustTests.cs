@@ -204,10 +204,33 @@ public sealed class DirectAospAblTrustTests
         Assert.Null(proof);
     }
 
-    /// <summary>The proof only exists for a locked TB322FC; every other model or lock fact keeps its path.</summary>
+    /// <summary>
+    /// An unlocked TB322FC gets the same proof as a locked one, so its AOSP re-sign keeps the live ABL that
+    /// already uses the AOSP key and replaces nothing.
+    /// </summary>
+    [Fact]
+    public void UnlockedFirstInstallGetsTheSameZeroReplacementProof()
+    {
+        using var fixture = new DirectAvbSourceTestFixture(DirectAvbSourceKind.Oem);
+
+        object? proof = CreateDirectProof(
+            BootloaderState.Unlocked,
+            SelfSourcedBothSlots(),
+            OriginalRootKeys(fixture),
+            CurrentVbmeta(fixture),
+            DualKeyEvidenceForBothSlots());
+
+        Assert.NotNull(proof);
+        Assert.Equal(0, ReplacementCount(proof!));
+    }
+
+    /// <summary>
+    /// The proof only exists for a TB322FC whose lock fact is known; every other model or an unknown fact keeps
+    /// its path.
+    /// </summary>
     [Theory]
     [InlineData("TB323FU", "Locked")]
-    [InlineData("TB322FC", "Unlocked")]
+    [InlineData("TB323FU", "Unlocked")]
     [InlineData("TB322FC", "Unknown")]
     public void NonApplicableModelOrLockStateReturnsNull(string model, string stateName)
     {
