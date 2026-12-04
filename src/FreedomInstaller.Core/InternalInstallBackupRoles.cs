@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
+using System.Linq;
 
 namespace FreedomInstaller.Core;
 
@@ -15,12 +16,8 @@ namespace FreedomInstaller.Core;
 /// <c>lenovocust</c> and <c>lenovoraw</c> (absent from its measured LUN0 GPT) and carries 37 labels and 49 files.
 /// No firmware gate, no profile id, no external dependency and no future-model fallback is involved.
 /// </para>
-/// <para>
-/// The baseline model contract never carries the optional <c>efisp</c> role. A snapshot produced by
-/// <see cref="WithEfisp"/> or <see cref="ForCapturedRoles"/> may add exactly one <c>efisp</c> at LUN4, in which
-/// case the partitions, roles, LUN map and file count describe that selected set while the baseline label and
-/// file counts above stay unchanged.
-/// </para>
+/// <para>New internal-install captures also include the board recovery roles found in the live GPT.
+/// Older archives describe the roles actually captured at the time.</para>
 /// <para>
 /// The legacy <c>metadata</c> role on LUN0 is no longer part of any new capture. <see cref="ForCapturedRoles"/>
 /// still accepts an optional <c>metadata</c> at LUN0 for verification of already-created captures, and
@@ -35,6 +32,23 @@ internal sealed class InternalInstallBackupRoles
     private const string ModelTb710fu = "TB710FU";
 
     private const int LunCount = 6;
+
+    // Extend a factory capture only for labels present on this tablet. These are payloads
+    // for the board archive; their presence does not add any installation or restore writes.
+    private static readonly Dictionary<string, int> BoardRecoveryLuns = new(StringComparer.Ordinal)
+    {
+        ["ddr"] = 3, ["fs_bkup"] = 5,
+        ["tz_a"] = 4, ["tz_b"] = 4, ["hyp_a"] = 4, ["hyp_b"] = 4,
+        ["keymaster_a"] = 4, ["keymaster_b"] = 4, ["uefisecapp_a"] = 4, ["uefisecapp_b"] = 4,
+        ["spuservice_a"] = 4, ["spuservice_b"] = 4, ["tzsc"] = 4, ["storsec"] = 4,
+        ["tme_fw_a"] = 1, ["tme_fw_b"] = 2, ["tme_config_a"] = 1, ["tme_config_b"] = 2,
+        ["tme_seq_patch_a"] = 1, ["tme_seq_patch_b"] = 2,
+        ["tz_ac_config_a"] = 4, ["tz_ac_config_b"] = 4,
+        ["tz_qti_config_a"] = 4, ["tz_qti_config_b"] = 4,
+        ["hyp_ac_config_a"] = 4, ["hyp_ac_config_b"] = 4,
+    };
+
+    internal static bool IsBoardRecoveryRole(string name) => BoardRecoveryLuns.ContainsKey(name);
 
     /// <summary>The optional role a selected snapshot may add once, on <see cref="EfispLun"/>.</summary>
     internal const string EfispRole = "efisp";
@@ -177,12 +191,12 @@ internal sealed class InternalInstallBackupRoles
             return this;
         }
 
-        return Create(BuildSelectedPartitions(BasePartitions(), true, _hasLegacyMetadata), true, _hasLegacyMetadata);
+        return ForCapturedRoles(_requiredRoles.Append(EfispRole));
     }
 
     /// <summary>
     /// Returns the exact selected contract of the whole captured role set: the baseline roles of this snapshot
-    /// plus <c>efisp</c> and/or the legacy <c>metadata</c> only when those roles are present. Every base role must
+    /// plus the selected board recovery, <c>efisp</c> and legacy <c>metadata</c> roles. Every base role must
     /// appear once, and unknown, empty or duplicated roles are rejected. Only the role-set shape is validated,
     /// never GPT, extent or hash trust. No new capture is ever produced through this method.
     /// </summary>
@@ -223,7 +237,7 @@ internal sealed class InternalInstallBackupRoles
                 continue;
             }
 
-            if (!baseRoles.Contains(role))
+            if (!baseRoles.Contains(role) && !IsBoardRecoveryRole(role))
             {
                 throw new InvalidDataException(
                     "The captured backup role '" + role + "' is not part of the backup contract.");
@@ -238,12 +252,15 @@ internal sealed class InternalInstallBackupRoles
             }
         }
 
-        if (hasEfisp == _hasEfisp && hasLegacyMetadata == _hasLegacyMetadata)
+        if (seen.SetEquals(_requiredRoles))
         {
             return this;
         }
 
-        return Create(BuildSelectedPartitions(basePartitions, hasEfisp, hasLegacyMetadata), hasEfisp, hasLegacyMetadata);
+        var selected = BuildSelectedPartitions(basePartitions, hasEfisp, hasLegacyMetadata);
+        var extras = BoardRecoveryLuns.Where(pair => seen.Contains(pair.Key))
+            .Select(pair => (Lun: pair.Value, Name: pair.Key));
+        return Create(selected.Concat(extras).OrderBy(part => part.Lun).ToArray(), hasEfisp, hasLegacyMetadata);
     }
 
     /// <summary>
@@ -277,8 +294,7 @@ internal sealed class InternalInstallBackupRoles
             return true;
         }
 
-        lun = 0;
-        return false;
+        return BoardRecoveryLuns.TryGetValue(role, out lun);
     }
 
     private (int Lun, string Name)[] BasePartitions()
@@ -287,7 +303,7 @@ internal sealed class InternalInstallBackupRoles
 
         foreach ((int lun, string name) in _partitions)
         {
-            if (!string.Equals(name, EfispRole, StringComparison.Ordinal)
+            if (!IsBoardRecoveryRole(name) && !string.Equals(name, EfispRole, StringComparison.Ordinal)
                 && !string.Equals(name, LegacyMetadataRole, StringComparison.Ordinal))
             {
                 basePartitions.Add((lun, name));

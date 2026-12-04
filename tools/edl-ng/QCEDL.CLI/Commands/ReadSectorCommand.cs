@@ -17,6 +17,9 @@ internal sealed class ReadSectorCommand
         Arity = ArgumentArity.ExactlyOne
     };
 
+    private static readonly Option<string?> ExpectedBusSerialOption = new(
+        "--expected-bus-serial", "Require this eight-digit USB bus serial on the selected recovery device.");
+
     private static readonly Option<bool> Sha256OnlyOption = new(
         "--sha256-only", "Compute SHA-256 from the readback without creating an output file.");
 
@@ -33,7 +36,8 @@ internal sealed class ReadSectorCommand
             SectorsArgument,
             ReadSectorDestinationArgument,
             LunOption,
-            Sha256OnlyOption
+            Sha256OnlyOption,
+            ExpectedBusSerialOption
         };
 
         command.SetHandler(async context =>
@@ -45,7 +49,8 @@ internal sealed class ReadSectorCommand
                 parsed.GetValueForArgument(SectorsArgument),
                 parsed.GetValueForArgument(ReadSectorDestinationArgument),
                 parsed.GetValueForOption(LunOption),
-                parsed.GetValueForOption(Sha256OnlyOption));
+                parsed.GetValueForOption(Sha256OnlyOption),
+                parsed.GetValueForOption(ExpectedBusSerialOption));
         });
 
         return command;
@@ -73,7 +78,8 @@ internal sealed class ReadSectorCommand
         ulong sectorsToRead,
         string destination,
         uint lun,
-        bool sha256Only)
+        bool sha256Only,
+        string? expectedBusSerial)
     {
         if (sha256Only && destination != "-")
         {
@@ -84,7 +90,7 @@ internal sealed class ReadSectorCommand
         var outputFile = sha256Only ? null : new FileInfo(destination);
         Logging.Log($"Executing 'read-sector' command: LUN {lun}, Start LBA {startSector}, Sectors {sectorsToRead}, Destination '{outputFile?.FullName ?? "SHA-256"}'...", LogLevel.Trace);
 
-        return await ExecuteReadSectorsAsync(globalOptions, startSector, sectorsToRead, outputFile, lun, "read-sector");
+        return await ExecuteReadSectorsAsync(globalOptions, startSector, sectorsToRead, outputFile, lun, "read-sector", expectedBusSerial: expectedBusSerial);
     }
 
     private static async Task<int> ExecuteReadLunAsync(
@@ -105,7 +111,8 @@ internal sealed class ReadSectorCommand
         FileInfo? outputFile,
         uint lun,
         string commandName,
-        bool readEntireLun = false)
+        bool readEntireLun = false,
+        string? expectedBusSerial = null)
     {
         static void TryDeletePartialFile(FileInfo file, long expectedBytes)
         {
@@ -124,7 +131,7 @@ internal sealed class ReadSectorCommand
 
         return await CommandExecutor.RunAsync(commandName, async () =>
         {
-            using var manager = new EdlManager(globalOptions);
+            using var manager = EdlManager.ForRecoveryCommand(globalOptions, expectedBusSerial);
 
             var effectiveLun = lun;
             if (manager.IsDirectMode && lun != 0)

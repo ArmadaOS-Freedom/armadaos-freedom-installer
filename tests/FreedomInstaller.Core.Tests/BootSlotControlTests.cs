@@ -29,7 +29,7 @@ public sealed class BootSlotControlTests
     // ---------------------------------------------------------------- fixtures
 
     /// <summary>Builds a valid 32-byte boot_control v1 block selecting <paramref name="suffix"/>.</summary>
-    private static byte[] ControlBlock(string suffix, byte mergeStatus = 0, int? aPriority = null, int? bPriority = null)
+    internal static byte[] ControlBlock(string suffix, byte mergeStatus = 0, int? aPriority = null, int? bPriority = null)
     {
         // Defaults mirror real boot_control usage: the suffix-selected slot has high priority,
         // the other slot low — any strictly-higher-other default would fail production rules.

@@ -42,7 +42,7 @@ internal sealed class LocalizedInvalidOperationException : InvalidOperationExcep
 /// whatever text resolves instead of failing to start.
 /// </para>
 /// </summary>
-internal sealed class UiText
+internal sealed partial class UiText
 {
     /// <summary>Chinese (Simplified) is the product default and the fallback catalog.</summary>
     internal const string ChineseLanguage = "zh-CN";
@@ -186,6 +186,12 @@ internal sealed class UiText
                 return new UiMessage("Dynamic.ErrorDetail.Generic");
             return message;
         }
+
+        if (value is InvalidDataException invalid && invalid.Data[typeof(GlobalEdlRestoreProblem)] is GlobalEdlRestoreProblem reason)
+            return GlobalRestoreFailure(reason);
+
+        if (value is Exception deviceError && IsRestoreDeviceIdentityError(deviceError.Message))
+            return new UiMessage("Dynamic.Global.Error.DeviceIdentityUnconfirmed");
 
         if (value is InternalInstallWorkDiskSpaceException space)
         {
@@ -499,7 +505,7 @@ internal sealed class UiText
                 }
                 else if (display)
                 {
-                    argument = DisplayError(argument);
+                    argument = GlobalRestoreExecutionFailure(key, argument) ?? DisplayError(argument);
                 }
                 else if (argument is Exception exception)
                 {

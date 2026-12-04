@@ -53,6 +53,7 @@ internal sealed class GlobalEdlTestDevice
     private readonly bool _userdataLinuxType;
     private readonly bool _shortMisc;
     private readonly bool _tb710fu;
+    private readonly string? _activeSlot;
 
     internal GlobalEdlTestDevice(
         bool gen5 = false,
@@ -61,7 +62,7 @@ internal sealed class GlobalEdlTestDevice
         bool multiChunkSuper = false,
         bool userdataLinuxType = false,
         bool shortMisc = false,
-        bool tb710fu = false)
+        bool tb710fu = false, string? activeSlot = "default")
     {
         if (gen5 && tb710fu)
         {
@@ -74,6 +75,7 @@ internal sealed class GlobalEdlTestDevice
         _userdataLinuxType = userdataLinuxType;
         _shortMisc = shortMisc;
         _tb710fu = tb710fu;
+        _activeSlot = activeSlot == "default" ? (gen5 ? "b" : "a") : activeSlot;
 
         for (var lun = 0; lun < 6; lun++)
         {
@@ -230,8 +232,10 @@ internal sealed class GlobalEdlTestDevice
                     $"fixture: '{label}' would overlap userdata on LUN {lun}");
             }
 
+            // An uninitialized misc boot-control block delegates to the boot GPT on stock Y700s.
+            ulong attributes = label == "boot_" + _activeSlot ? 0x0077_0000_0000_0000ul : 0ul;
             specs.Add(new GptPartitionSpec(
-                number++, label, TypeOf(label), MakeGuid(lun, number, label), cursor, count, 0ul));
+                number++, label, TypeOf(label), MakeGuid(lun, number, label), cursor, count, attributes));
             cursor += count;
         }
 
@@ -376,9 +380,19 @@ internal sealed class GlobalEdlTestRunner : ICommandRunner
 
     internal int ResetCount { get; private set; }
 
+    internal int BootLun { get; set; } = 1;
+    internal bool ReportsBootLun { get; set; } = true;
+    internal bool RejectBootLun { get; set; }
+    internal bool IgnoreBootLunChange { get; set; }
+
     internal bool IgnoreWrites { get; set; }
 
     internal bool CorruptNextReadback { get; set; }
+
+    internal Func<int, long, long, bool>? RejectRead { get; set; }
+
+    // The physical handle opened by a subprocess can differ from the endpoint still visible to discovery.
+    internal Func<string, string?>? OpenedBusSerial { get; set; }
 
     internal bool FailNextWrite { get; set; }
 
@@ -406,6 +420,10 @@ internal sealed class GlobalEdlTestRunner : ICommandRunner
         }
 
         string verb = command.Arguments[0];
+        int bound = command.Arguments.ToList().IndexOf("--expected-bus-serial");
+        if (bound >= 0 && OpenedBusSerial is not null &&
+            !string.Equals(command.Arguments[bound + 1], OpenedBusSerial(verb), StringComparison.OrdinalIgnoreCase))
+            return "[ERROR] restore-device-identity-unconfirmed: The opened device does not match the expected bus serial.";
         switch (verb)
         {
             case "printgpt":
@@ -416,6 +434,25 @@ internal sealed class GlobalEdlTestRunner : ICommandRunner
 
             case "write-sector":
                 return WriteSector(command, cancellationToken);
+
+            case "select-boot-lun":
+                int requested = checked((int)ParseLong(command, 1));
+                if (command.Arguments[2] != "--expected-bus-serial" ||
+                    command.Arguments[3] != BusSerialHex || requested is not (1 or 2))
+                    throw new InvalidOperationException("Invalid serial-bound boot unit request.");
+                string state;
+                if (ReportsBootLun && requested == BootLun)
+                    state = "already-verified";
+                else
+                {
+                    if (RejectBootLun)
+                        return E003EdlTestData.Selected(BusSerialHex) + "\n[ERROR] UFS boot unit selection NAK.";
+                    if (!IgnoreBootLunChange) BootLun = requested;
+                    if (ReportsBootLun && BootLun != requested)
+                        return E003EdlTestData.Selected(BusSerialHex) + "\n[ERROR] UFS boot unit readback mismatch.";
+                    state = ReportsBootLun ? "set-verified" : "set-accepted";
+                }
+                return $"{E003EdlTestData.Selected(BusSerialHex)}\n[INFO] ARMADA_BOOT_UNIT_V1 target={requested} state={state}";
 
             case "reset":
                 ResetCount++;
@@ -451,6 +488,9 @@ internal sealed class GlobalEdlTestRunner : ICommandRunner
         int lun = LunOf(command);
 
         cancellationToken.ThrowIfCancellationRequested();
+        if (RejectRead?.Invoke(lun, start, count) == true)
+            return E003EdlTestData.Selected(BusSerialHex) + "\n[ERROR] read failed";
+
         byte[] bytes = _device.Read(lun, start, count);
 
         if (CorruptNextReadback && WasWriteSeen && bytes.Length > 0)

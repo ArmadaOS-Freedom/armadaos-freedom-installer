@@ -479,7 +479,10 @@ internal sealed class GptImage
     /// <summary>LBA the backup fragment starts at; the backup header is at <see cref="LastLba"/>.</summary>
     internal long BackupOriginLba => TotalSectors - (FragmentBytes / SectorSize);
 
-    internal int ArrayBytes => EntryCount * EntrySize;
+    // Use a full-size table for model layouts that exceed a single 4 KiB entry array.
+    private uint TableEntryCount => _partitions.Length > EntryCount ? 128u : EntryCount;
+
+    internal int ArrayBytes => checked((int)TableEntryCount * EntrySize);
 
     internal int ArraySectors => ArrayBytes / SectorSize;
 
@@ -557,7 +560,7 @@ internal sealed class GptImage
 
         foreach (var partition in _partitions)
         {
-            if (partition.Number < 1 || partition.Number > EntryCount)
+            if (partition.Number < 1 || partition.Number > TableEntryCount)
             {
                 throw new InvalidOperationException($"fixture: entry number {partition.Number} is outside the array");
             }
@@ -614,7 +617,7 @@ internal sealed class GptImage
         BinaryPrimitives.WriteInt64LittleEndian(header[GptBytes.LastUsableOffset..], lastUsable);
         GptBytes.WriteGuid(header, GptBytes.DiskGuidOffset, diskGuid);
         BinaryPrimitives.WriteInt64LittleEndian(header[GptBytes.EntryArrayLbaOffset..], arrayLba);
-        BinaryPrimitives.WriteUInt32LittleEndian(header[GptBytes.EntryCountOffset..], EntryCount);
+        BinaryPrimitives.WriteUInt32LittleEndian(header[GptBytes.EntryCountOffset..], TableEntryCount);
         BinaryPrimitives.WriteUInt32LittleEndian(header[GptBytes.EntrySizeOffset..], EntrySize);
         BinaryPrimitives.WriteUInt32LittleEndian(header[GptBytes.EntryArrayCrcOffset..], entryArrayCrc);
 

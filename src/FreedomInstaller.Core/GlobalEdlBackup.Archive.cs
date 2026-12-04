@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -75,41 +76,43 @@ public static partial class GlobalEdlBackup
 
     /// <summary>
     /// Opens and exhaustively verifies the backup in <paramref name="backupDirectory"/>. On success the returned
-    /// set holds read-only leases on every verified file until it is disposed.
+    /// set retains the verified source until it is disposed. Inspect RestoreLimitations before restoring.
     /// </summary>
     /// <exception cref="ArgumentException">The directory is not an absolute path.</exception>
     /// <exception cref="DirectoryNotFoundException">The directory does not exist.</exception>
     /// <exception cref="InvalidOperationException">The directory itself is a reparse point.</exception>
     /// <exception cref="InvalidDataException">
-    /// Any part of the set is missing, malformed, incomplete, mismatching or does not describe a coherent original
-    /// Android layout, including a manifest above the schema size limit.
+    /// The archive is damaged or its records disagree with the GPT or captured bytes. A schema-3 subset
+    /// with accurately recorded omissions can still open for inspection.
     /// </exception>
-    public static async Task<GlobalEdlBackupSet> OpenAsync(
+    public static Task<GlobalEdlBackupSet> OpenAsync(
         string backupDirectory,
         IProgress<GlobalEdlProgress>? progress = null,
         CancellationToken token = default)
+        => OpenSourceAsync(backupDirectory, null, progress, token);
+
+    internal static Task<GlobalEdlBackupSet> OpenPackageForPublicationAsync(
+        string stagingPath, string finalPath, IProgress<GlobalEdlProgress>? progress, CancellationToken token)
+        => OpenSourceAsync(stagingPath, finalPath, progress, token);
+
+    private static async Task<GlobalEdlBackupSet> OpenSourceAsync(
+        string path, string? publishedPath, IProgress<GlobalEdlProgress>? progress, CancellationToken token)
     {
-        string directory = RequireDirectory(backupDirectory);
         token.ThrowIfCancellationRequested();
-
-        string manifestPath = Path.Combine(directory, ManifestFileName);
-        string sidecarPath = Path.Combine(directory, SidecarFileName);
-
-        List<FileStream> leases = new();
+        GlobalEdlArchiveSource source = new(path, publishedPath);
         bool ownershipTransferred = false;
+        var problem = GlobalEdlRestoreProblem.InvalidManifest;
 
         try
         {
-            // Lease the manifest pair before the first read, so no writer can replace the bytes that the
-            // returned set later claims. The leases stay open through every verification step.
-            leases.Add(OpenLease(manifestPath));
-            leases.Add(OpenLease(sidecarPath));
-
-            byte[] manifestBytes = await ReadBoundedFileAsync(manifestPath, MaxManifestBytes, token).ConfigureAwait(false);
-            byte[] sidecarBytes = await ReadBoundedFileAsync(sidecarPath, DigestChars, token).ConfigureAwait(false);
-
+            source.Pin(ManifestFileName);
+            source.Pin(SidecarFileName);
+            byte[] manifestBytes = await source.ReadSmallAsync(ManifestFileName, MaxManifestBytes, token).ConfigureAwait(false);
             string manifestHash = Sha256Text.Hex(manifestBytes).ToUpperInvariant();
+            problem = GlobalEdlRestoreProblem.ManifestChecksum;
+            byte[] sidecarBytes = await source.ReadSmallAsync(SidecarFileName, DigestChars, token).ConfigureAwait(false);
             RequireSidecar(sidecarBytes, manifestHash);
+            problem = GlobalEdlRestoreProblem.InvalidManifest;
 
             GlobalEdlManifest manifest = DeserializeManifest(manifestBytes);
             ValidateManifestShape(manifest);
@@ -117,63 +120,80 @@ public static partial class GlobalEdlBackup
 
             Report(progress, "verify-backup", null, null, 0, manifest.RawBytes);
 
-            Dictionary<int, GlobalEdlLun> lunsByIndex = new();
-            foreach (GlobalEdlLun lun in manifest.Luns)
-            {
-                lunsByIndex.Add(lun.Lun, lun);
-            }
-
-            // Chunk leases are taken before any chunk is verified, closing the same window there.
-            foreach (string fileName in CollectChunkFileNames(manifest))
-            {
-                leases.Add(OpenLease(ResolveChunkPath(directory, fileName)));
-            }
+            source.PinChunks(CollectChunkFileNames(manifest));
 
             Dictionary<int, GptTable> tables = new();
             long verifiedRaw = 0;
 
-            for (int lunIndex = 0; lunIndex < manifest.Luns.Count; lunIndex++)
+            var gptSources = Enumerable.Range(0, 6).ToDictionary(lun => lun, _ => GlobalEdlGptSource.Unavailable);
+            problem = GlobalEdlRestoreProblem.InvalidGpt;
+            var limitations = new HashSet<string>(StringComparer.Ordinal);
+            if (manifest.Luns.Count < 6) limitations.Add("incomplete-gpt");
+            foreach (GlobalEdlLun lun in manifest.Luns)
             {
-                GlobalEdlLun lun = lunsByIndex[lunIndex];
-                GlobalEdlRegion primaryRegion = RequireRegion(manifest, lunIndex, GptPrimaryKind);
-                GlobalEdlRegion backupRegion = RequireRegion(manifest, lunIndex, GptBackupKind);
-
-                byte[] primaryBytes = await ReadRegionRawAsync(directory, primaryRegion, token).ConfigureAwait(false);
-                byte[] backupBytes = await ReadRegionRawAsync(directory, backupRegion, token).ConfigureAwait(false);
-
+                int index = lun.Lun;
+                var primary = manifest.Regions.SingleOrDefault(r => r.Lun == index && r.Kind == GptPrimaryKind);
+                var backup = manifest.Regions.SingleOrDefault(r => r.Lun == index && r.Kind == GptBackupKind);
+                if (primary is null && backup is null)
+                    throw new InvalidDataException($"LUN{index} carries no GPT evidence.");
+                byte[]? front = primary is null ? null : await ReadRegionRawAsync(source, primary, token).ConfigureAwait(false);
+                byte[]? back = backup is null ? null : await ReadRegionRawAsync(source, backup, token).ConfigureAwait(false);
                 long diskBytes = checked(lun.TotalSectors * lun.SectorSize);
-                GptTable table = OriginalGptImporter.Parse(primaryBytes, backupBytes, lun.SectorSize, diskBytes);
-
-                if (table.SectorSize != lun.SectorSize || table.DiskBytes != diskBytes)
+                GptTable? table = DecodeCaptureTable(front, back, lun.SectorSize, diskBytes, out bool pair, out _, out var gptSource);
+                gptSources[index] = gptSource;
+                if (!pair)
                 {
-                    throw new InvalidDataException(
-                        $"The decoded GPT of LUN{lunIndex} does not carry the declared sector size and disk length.");
+                    if (manifest.SchemaVersion < 3 || !manifest.CaptureIssues!.Any(issue =>
+                            issue.Lun == index && issue.Code == "gpt-unavailable"))
+                        throw new InvalidDataException($"LUN{index} does not have a matching pair of valid GPTs.");
+                    limitations.Add("incomplete-gpt");
                 }
-
-                if (!string.Equals(table.DiskGuid, lun.DiskGuid, StringComparison.OrdinalIgnoreCase))
+                if (primary is not null && primary.StartSector != 0 ||
+                    backup is not null && checked(backup.StartSector + backup.SectorCount) != lun.TotalSectors)
+                    throw new InvalidDataException($"LUN{index} GPT fragments have unexpected boundaries.");
+                if (table is not null)
                 {
-                    throw new InvalidDataException(
-                        $"The decoded GPT of LUN{lunIndex} names disk '{table.DiskGuid}', the manifest claims '{lun.DiskGuid}'.");
+                    if (!string.Equals(table.DiskGuid, lun.DiskGuid, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException($"LUN{index} GPT does not match the manifest disk GUID.");
+                    if (pair) ValidateGptSpans(lun, primary!, backup!, front!, back!, table);
+                    tables.Add(index, table);
                 }
-
-                ValidateGptSpans(lun, primaryRegion, backupRegion, primaryBytes, backupBytes, table);
-
-                tables.Add(lunIndex, table);
-
-                verifiedRaw = checked(
-                    verifiedRaw +
-                    (primaryRegion.SectorCount * primaryRegion.SectorSize) +
-                    (backupRegion.SectorCount * backupRegion.SectorSize));
-                Report(progress, "verify-backup", null, lunIndex, verifiedRaw, manifest.RawBytes);
+                else if (manifest.Regions.Any(region => region.Lun == index && region.Kind == PartitionKind))
+                    throw new InvalidDataException($"LUN{index} carries partitions without a usable GPT.");
+                verifiedRaw = checked(verifiedRaw + (front?.Length ?? 0) + (back?.Length ?? 0));
+                Report(progress, "verify-backup", null, index, verifiedRaw, manifest.RawBytes);
             }
 
-            ValidateInitialLayout(tables, manifest.Identity.Model);
+            try
+            {
+                ValidateObservedLayout(tables, manifest.Identity.Model, gptSources);
+            }
+            catch (InvalidDataException) when (manifest.SchemaVersion == 3)
+            {
+                limitations.Add("non-stock-layout");
+            }
+            if (manifest.Identity.Model == ModelTb710fu) limitations.Add("model-restore-unavailable");
+            if (manifest.CaptureIssues?.Count > 0)
+            {
+                limitations.Add("incomplete-partition-coverage");
+                if (manifest.CaptureIssues.Any(issue => issue.Code == "read-failed"))
+                    limitations.Add("capture-read-failure");
+            }
+            problem = GlobalEdlRestoreProblem.InvalidManifest;
             ValidateRegionCoverage(manifest, tables);
             ValidateTotals(manifest);
 
             // A hash-consistent archive can still be useless for restore when Android was mid-update at
             // capture time: the misc virtual_ab_message must prove the merge completed.
-            await RequireArchiveVirtualAbCompletedAsync(directory, manifest, token).ConfigureAwait(false);
+            try
+            {
+                await RequireArchiveVirtualAbCompletedAsync(source, manifest, token).ConfigureAwait(false);
+            }
+            catch (InvalidDataException error) when (manifest.SchemaVersion == 3 &&
+                error.Message.StartsWith(GlobalVabUnconfirmedPrefix, StringComparison.Ordinal))
+            {
+                limitations.Add("ota-state-unconfirmed");
+            }
 
             long verifiedCompressed = CountGptCompressedBytes(manifest);
             foreach (GlobalEdlRegion region in manifest.Regions)
@@ -184,7 +204,7 @@ public static partial class GlobalEdlBackup
                 }
 
                 (verifiedCompressed, verifiedRaw) = await VerifyPartitionRegionAsync(
-                    directory, region, progress, verifiedCompressed, verifiedRaw, manifest.RawBytes, token).ConfigureAwait(false);
+                    source, region, progress, verifiedCompressed, verifiedRaw, manifest.RawBytes, token).ConfigureAwait(false);
             }
 
             if (verifiedCompressed != manifest.CompressedBytes)
@@ -200,59 +220,39 @@ public static partial class GlobalEdlBackup
             int partitionCount = CountPartitions(manifest);
 
             GlobalEdlBackupSet set = new(
-                directory,
-                manifestPath,
+                source,
                 manifestHash,
                 manifest,
                 tables,
                 manifest.RawBytes,
                 manifest.CompressedBytes,
                 partitionCount,
-                leases);
+                manifestBytes);
 
+            set.GptSources = new System.Collections.ObjectModel.ReadOnlyDictionary<int, GlobalEdlGptSource>(gptSources);
+            set.RestoreLimitations = Array.AsReadOnly(limitations.OrderBy(value => value, StringComparer.Ordinal).ToArray());
             ownershipTransferred = true;
             return set;
+        }
+        catch (InvalidDataException exception)
+        {
+            problem.Mark(exception);
+            throw;
         }
         finally
         {
             if (!ownershipTransferred)
             {
-                foreach (FileStream lease in leases)
-                {
-                    lease.Dispose();
-                }
+                source.Dispose();
             }
         }
     }
 
-    /// <summary>
-    /// Proves that the six captured GPTs still describe an untouched Android layout before any large backup is
-    /// attempted: a canonical <c>userdata</c> tail on LUN0, no Linux partition or Linux-only type GUID anywhere, the
-    /// per-model mandatory partitions of the initial install, and exactly one <c>super</c> on LUN0.
-    /// <para>
-    /// The generic Linux data GUID is deliberately not rejected: stock Android uses it for ordinary partitions.
-    /// Only the Linux root and Linux swap GUIDs, the Linux/alternative-distribution names and the ARMADA family are
-    /// refused.
-    /// </para>
-    /// </summary>
-    internal static void ValidateInitialLayout(IReadOnlyDictionary<int, GptTable> tables, string model)
+    // The caller checks GPT completeness separately. Missing LUNs and GPT entries that
+    // disagreed between copies cannot establish that a stock partition is absent.
+    internal static void ValidateObservedLayout(IReadOnlyDictionary<int, GptTable> tables, string model,
+        IReadOnlyDictionary<int, GlobalEdlGptSource> sources)
     {
-        ArgumentNullException.ThrowIfNull(tables);
-
-        if (tables.Count != 6)
-        {
-            throw new InvalidDataException(
-                $"A global backup must describe exactly six LUN GPTs, found {tables.Count}.");
-        }
-
-        for (int lun = 0; lun < 6; lun++)
-        {
-            if (!tables.ContainsKey(lun))
-            {
-                throw new InvalidDataException($"The global backup is missing LUN{lun}.");
-            }
-        }
-
         GptPartition? userdata = null;
 
         foreach (KeyValuePair<int, GptTable> pair in tables)
@@ -283,41 +283,6 @@ public static partial class GlobalEdlBackup
             }
         }
 
-        if (userdata is null)
-        {
-            throw new InvalidDataException("The six GPTs carry no userdata partition on LUN0.");
-        }
-
-        if (!string.Equals(userdata.Name, UserdataName, StringComparison.Ordinal))
-        {
-            throw new InvalidDataException(
-                $"The userdata partition name '{userdata.Name}' is not the canonical lower case name.");
-        }
-
-        GptTable lun0 = tables[0];
-        long userdataEnd = checked(userdata.StartSector + userdata.SectorCount);
-
-        if (userdataEnd != lun0.LastUsableSector + 1)
-        {
-            throw new InvalidDataException(
-                "The userdata partition does not reach the last usable sector, so the table is not the original layout.");
-        }
-
-        foreach (GptPartition partition in lun0.Partitions)
-        {
-            if (ReferenceEquals(partition, userdata))
-            {
-                continue;
-            }
-
-            long end = checked(partition.StartSector + partition.SectorCount);
-            if (end > userdata.StartSector)
-            {
-                throw new InvalidDataException(
-                    $"LUN0 partition '{partition.Name}' extends past the start of userdata.");
-            }
-        }
-
         // TB710FU is accepted for this read-only capture; its global restore stays closed (DeviceModelRoutes).
         if (string.IsNullOrWhiteSpace(model) ||
             (!string.Equals(model, ModelG4, StringComparison.Ordinal) &&
@@ -328,22 +293,28 @@ public static partial class GlobalEdlBackup
                 $"The model '{model}' has no initial-install partition contract.");
         }
 
-        if (!MatchesRoleContract(tables, model))
+        if (!MatchesRoleContract(tables, model, sources))
         {
             throw new InvalidDataException(
                 $"The captured tables do not satisfy the initial-install partition contract of model '{model}'.");
         }
 
+        if (!tables.TryGetValue(0, out GptTable? lun0)) return;
+        bool completeLun0 = sources[0] != GlobalEdlGptSource.AgreedEntries;
+        if (userdata is null && completeLun0)
+            throw new InvalidDataException("The LUN0 GPT carries no userdata partition.");
+
         int superCount = 0;
         foreach (GptPartition partition in lun0.Partitions)
         {
+            if (userdata is not null && !ReferenceEquals(partition, userdata) &&
+                checked(partition.StartSector + partition.SectorCount) > userdata.StartSector)
+                throw new InvalidDataException($"LUN0 partition '{partition.Name}' extends past the start of userdata.");
             if (string.Equals(partition.Name, "super", StringComparison.OrdinalIgnoreCase))
-            {
                 superCount++;
-            }
         }
 
-        if (superCount != 1)
+        if (superCount > 1 || (superCount == 0 && completeLun0))
         {
             throw new InvalidDataException(
                 $"LUN0 must carry exactly one super partition, found {superCount}.");
@@ -403,42 +374,36 @@ public static partial class GlobalEdlBackup
     /// responsible for keeping the region bounded in memory.
     /// </summary>
     internal static async Task VerifyChunkAsync(
-        string fullPath,
-        GlobalEdlChunk chunk,
-        Stream? rawOutput,
-        CancellationToken token)
+        string fullPath, GlobalEdlChunk chunk, Stream? rawOutput, CancellationToken token)
     {
-        if (string.IsNullOrEmpty(fullPath))
+        using FileStream file = new(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read,
+            CopyBufferBytes, FileOptions.SequentialScan);
+        await VerifyChunkBytesAsync(file, file.Length, chunk, rawOutput, token).ConfigureAwait(false);
+    }
+
+    internal static async Task VerifyChunkAsync(
+        GlobalEdlArchiveSource source, GlobalEdlChunk chunk, Stream? rawOutput, CancellationToken token)
+    {
+        try
         {
-            throw new ArgumentException("A chunk path is required.", nameof(fullPath));
+            await source.ReadAsync(chunk.FileName, (stream, length) =>
+                VerifyChunkBytesAsync(stream, length, chunk, rawOutput, token), token).ConfigureAwait(false);
         }
-
-        ArgumentNullException.ThrowIfNull(chunk);
-
-        FileInfo info = new(fullPath);
-        if (!info.Exists)
+        catch (InvalidDataException exception)
         {
-            throw new InvalidDataException($"The backup chunk '{chunk.FileName}' is missing.");
+            GlobalEdlRestoreProblem.ChunkIntegrity.Mark(exception);
+            throw;
         }
+    }
 
-        if ((info.Attributes & FileAttributes.ReparsePoint) != 0)
-        {
-            throw new InvalidDataException($"The backup chunk '{chunk.FileName}' is a reparse point.");
-        }
-
-        if (info.Length != chunk.CompressedBytes)
-        {
-            throw new InvalidDataException(
-                $"Chunk '{chunk.FileName}' is {info.Length} bytes, the manifest declares {chunk.CompressedBytes}.");
-        }
-
-        string compressedHash = await HashFileAsync(fullPath, chunk.CompressedBytes, token).ConfigureAwait(false);
-        RequireDigest(compressedHash, chunk.CompressedSha256, chunk.FileName, "compressed");
-
-        using FileStream file = new(
-            fullPath, FileMode.Open, FileAccess.Read, FileShare.Read, CopyBufferBytes, FileOptions.SequentialScan);
-
-        using GZipStream gzip = new(file, CompressionMode.Decompress, leaveOpen: true);
+    private static async Task<bool> VerifyChunkBytesAsync(
+        Stream stream, long length, GlobalEdlChunk chunk, Stream? rawOutput, CancellationToken token)
+    {
+        if (length != chunk.CompressedBytes)
+            throw new InvalidDataException($"Chunk '{chunk.FileName}' is {length} bytes, the manifest declares {chunk.CompressedBytes}.");
+        using IncrementalHash compressedHash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        using GlobalEdlDigestReadStream compressed = new(stream, compressedHash);
+        using GZipStream gzip = new(compressed, CompressionMode.Decompress, leaveOpen: true);
         using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
 
         byte[] buffer = new byte[CopyBufferBytes];
@@ -475,11 +440,10 @@ public static partial class GlobalEdlBackup
 
         RequireDigest(Convert.ToHexString(hash.GetHashAndReset()), chunk.RawSha256, chunk.FileName, "raw");
 
-        if (file.Position != file.Length)
-        {
-            throw new InvalidDataException(
-                $"Chunk '{chunk.FileName}' carries {file.Length - file.Position} trailing bytes after its GZip member.");
-        }
+        if (compressed.ReadByte() != -1 || compressed.BytesRead != length)
+            throw new InvalidDataException($"Chunk '{chunk.FileName}' does not match its declared compressed length.");
+        RequireDigest(Convert.ToHexString(compressedHash.GetHashAndReset()), chunk.CompressedSha256, chunk.FileName, "compressed");
+        return true;
     }
 
     /// <summary>
@@ -666,17 +630,25 @@ public static partial class GlobalEdlBackup
     private static void ValidateManifestShape(GlobalEdlManifest manifest)
     {
         if (manifest.SchemaVersion != SchemaVersionLegacy &&
-            manifest.SchemaVersion != SchemaVersionExclusions)
+            manifest.SchemaVersion != SchemaVersionExclusions && manifest.SchemaVersion != 3)
         {
-            throw new InvalidDataException(
-                $"Only manifest schema 1 and schema 2 are supported, found {manifest.SchemaVersion}.");
+            throw GlobalEdlRestoreProblem.UnsupportedVersion.Error(
+                $"Only manifest schema 1, 2 and 3 are supported, found {manifest.SchemaVersion}.");
         }
 
         if (!string.Equals(manifest.State, CompleteState, StringComparison.Ordinal))
         {
-            throw new InvalidDataException(
+            throw GlobalEdlRestoreProblem.InterruptedBackup.Error(
                 $"The backup state '{manifest.State}' is not complete; an interrupted backup is never opened.");
         }
+
+        if (manifest.SchemaVersion == 3 &&
+            (manifest.CaptureIssues is null || manifest.CaptureIssues.Any(issue =>
+                issue is null || issue.Lun is < 0 or > 5 || string.IsNullOrWhiteSpace(issue.Role) ||
+                issue.Code is not ("not-selected" or "read-failed" or "gpt-unavailable" or "gpt-conflict"))))
+            throw new InvalidDataException("The backup has an invalid capture report.");
+        if (manifest.SchemaVersion < 3 && manifest.CaptureIssues is not null)
+            throw new InvalidDataException("A legacy backup cannot carry a selection report.");
 
         if (manifest.Identity is null)
         {
@@ -699,7 +671,8 @@ public static partial class GlobalEdlBackup
             throw new InvalidDataException("The manifest declares no backup bytes.");
         }
 
-        if (manifest.Luns is null || manifest.Luns.Count != 6)
+        if (manifest.Luns is null || manifest.Luns.Count is < 1 or > 6 ||
+            manifest.SchemaVersion < 3 && manifest.Luns.Count != 6)
         {
             throw new InvalidDataException("The manifest must declare exactly six LUNs.");
         }
@@ -719,7 +692,8 @@ public static partial class GlobalEdlBackup
                 throw new InvalidDataException($"The manifest LUN entry {index} is missing.");
             }
 
-            if (lun.Lun != index)
+            if (lun.Lun is < 0 or > 5 || manifest.SchemaVersion < 3 && lun.Lun != index ||
+                index > 0 && manifest.Luns[index - 1].Lun >= lun.Lun)
             {
                 throw new InvalidDataException("The manifest LUN list must be ordered 0 through 5.");
             }
@@ -738,7 +712,8 @@ public static partial class GlobalEdlBackup
 
             _ = checked(lun.TotalSectors * lun.SectorSize);
 
-            if (!IsCanonicalGuid(lun.DiskGuid))
+            if (!IsCanonicalGuid(lun.DiskGuid) && !(manifest.SchemaVersion == 3 && lun.DiskGuid == string.Empty &&
+                manifest.CaptureIssues!.Any(issue => issue.Lun == lun.Lun && issue.Code == "gpt-unavailable")))
             {
                 throw new InvalidDataException(
                     $"LUN{lun.Lun} declares a non-canonical disk GUID '{lun.DiskGuid}'.");
@@ -832,11 +807,14 @@ public static partial class GlobalEdlBackup
                         $"The region '{region.Role}' declares unknown kind '{region.Kind}'.");
             }
 
-            ValidateChunks(region, fileNames);
+            bool incomplete = manifest.SchemaVersion == 3 && region.Kind == PartitionKind &&
+                manifest.CaptureIssues!.Any(issue => issue.Lun == region.Lun && issue.Role == region.Role &&
+                    issue.Code == "read-failed" && issue.PartitionName == region.PartitionName);
+            ValidateChunks(region, fileNames, incomplete);
         }
     }
 
-    private static void ValidateChunks(GlobalEdlRegion region, HashSet<string> fileNames)
+    private static void ValidateChunks(GlobalEdlRegion region, HashSet<string> fileNames, bool incomplete)
     {
         if (region.Chunks is null || region.Chunks.Count == 0)
         {
@@ -904,7 +882,7 @@ public static partial class GlobalEdlBackup
             offset = checked(offset + chunk.RawBytes);
         }
 
-        if (offset != expectedBytes)
+        if (offset > expectedBytes || (!incomplete && offset != expectedBytes))
         {
             throw new InvalidDataException(
                 $"The chunks of '{region.Role}' cover {offset} bytes, the region declares {expectedBytes}.");
@@ -980,9 +958,8 @@ public static partial class GlobalEdlBackup
     {
         bool usePolicy = manifest.SchemaVersion >= SchemaVersionExclusions;
 
-        for (int lunIndex = 0; lunIndex < 6; lunIndex++)
+        foreach (var (lunIndex, table) in tables)
         {
-            GptTable table = tables[lunIndex];
             List<GlobalEdlRegion> allRegions = new();
             List<GlobalEdlRegion> partitionRegions = new();
 
@@ -1039,6 +1016,13 @@ public static partial class GlobalEdlBackup
 
                 if (match is null)
                 {
+                    if (manifest.SchemaVersion == 3 && manifest.CaptureIssues!.Any(issue =>
+                            issue.Lun == lunIndex && issue.Role == $"lun{lunIndex}_part{partition.Number}" &&
+                            issue.PartitionName == partition.Name && (issue.Code == "not-selected" || issue.Code == "read-failed")))
+                    {
+                        expected--;
+                        continue;
+                    }
                     throw new InvalidDataException(
                         $"LUN{lunIndex} partition {partition.Number} ('{partition.Name}') has no captured region.");
                 }
@@ -1091,7 +1075,7 @@ public static partial class GlobalEdlBackup
     }
 
     private static async Task<byte[]> ReadRegionRawAsync(
-        string directory,
+        GlobalEdlArchiveSource source,
         GlobalEdlRegion region,
         CancellationToken token)
     {
@@ -1114,7 +1098,7 @@ public static partial class GlobalEdlBackup
             }
 
             long before = buffer.Length;
-            await VerifyChunkAsync(ResolveChunkPath(directory, chunk.FileName), chunk, buffer, token).ConfigureAwait(false);
+            await VerifyChunkAsync(source, chunk, buffer, token).ConfigureAwait(false);
 
             if (buffer.Length - before != chunk.RawBytes)
             {
@@ -1133,7 +1117,7 @@ public static partial class GlobalEdlBackup
     }
 
     private static async Task<(long Compressed, long Raw)> VerifyPartitionRegionAsync(
-        string directory,
+        GlobalEdlArchiveSource source,
         GlobalEdlRegion region,
         IProgress<GlobalEdlProgress>? progress,
         long verifiedCompressed,
@@ -1146,7 +1130,7 @@ public static partial class GlobalEdlBackup
 
         foreach (GlobalEdlChunk chunk in region.Chunks)
         {
-            await VerifyChunkAsync(ResolveChunkPath(directory, chunk.FileName), chunk, null, token).ConfigureAwait(false);
+            await VerifyChunkAsync(source, chunk, null, token).ConfigureAwait(false);
             verifiedCompressed = checked(verifiedCompressed + chunk.CompressedBytes);
             verifiedRaw = checked(verifiedRaw + chunk.RawBytes);
             rawInRegion = checked(rawInRegion + chunk.RawBytes);
@@ -1157,28 +1141,6 @@ public static partial class GlobalEdlBackup
         }
 
         return (verifiedCompressed, verifiedRaw);
-    }
-
-    private static GlobalEdlRegion RequireRegion(GlobalEdlManifest manifest, int lun, string kind)
-    {
-        GlobalEdlRegion? found = null;
-
-        foreach (GlobalEdlRegion region in manifest.Regions)
-        {
-            if (region.Lun != lun || !string.Equals(region.Kind, kind, StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            if (found is not null)
-            {
-                throw new InvalidDataException($"LUN{lun} carries more than one {kind} region.");
-            }
-
-            found = region;
-        }
-
-        return found ?? throw new InvalidDataException($"LUN{lun} carries no {kind} region.");
     }
 
     private static IReadOnlyList<string> CollectChunkFileNames(GlobalEdlManifest manifest)
@@ -1258,15 +1220,16 @@ public static partial class GlobalEdlBackup
         return compressed;
     }
 
-    private static bool MatchesRoleContract(IReadOnlyDictionary<int, GptTable> tables, string model)
+    private static bool MatchesRoleContract(IReadOnlyDictionary<int, GptTable> tables, string model,
+        IReadOnlyDictionary<int, GlobalEdlGptSource> sources)
     {
         InternalInstallBackupRoles roles = InternalInstallBackupRoles.ForModel(model);
 
         foreach ((int lun, string name) in roles.Partitions)
         {
+            if (!tables.TryGetValue(lun, out GptTable? table)) continue;
             int count = 0;
-
-            foreach (GptPartition partition in tables[lun].Partitions)
+            foreach (GptPartition partition in table.Partitions)
             {
                 if (string.Equals(partition.Name, name, StringComparison.OrdinalIgnoreCase))
                 {
@@ -1274,10 +1237,8 @@ public static partial class GlobalEdlBackup
                 }
             }
 
-            if (count != 1)
-            {
+            if (count > 1 || (count == 0 && sources[lun] != GlobalEdlGptSource.AgreedEntries))
                 return false;
-            }
         }
 
         return true;
@@ -1392,110 +1353,6 @@ public static partial class GlobalEdlBackup
         return ((long)lba, checked((long)lba + arraySectors));
     }
 
-    private static string ResolveChunkPath(string directory, string fileName)
-    {
-        if (!IsSimpleFileName(fileName))
-        {
-            throw new InvalidDataException($"The chunk name '{fileName}' is not a plain file name.");
-        }
-
-        string full = Path.Combine(directory, fileName);
-        FileInfo info = new(full);
-
-        if (!info.Exists)
-        {
-            throw new InvalidDataException($"The backup chunk '{fileName}' is missing.");
-        }
-
-        if ((info.Attributes & FileAttributes.ReparsePoint) != 0)
-        {
-            throw new InvalidDataException($"The backup chunk '{fileName}' is a reparse point.");
-        }
-
-        return full;
-    }
-
-    private static FileStream OpenLease(string path)
-    {
-        return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1, FileOptions.None);
-    }
-
-    private static async Task<byte[]> ReadBoundedFileAsync(string path, int maxBytes, CancellationToken token)
-    {
-        FileInfo info = new(path);
-
-        if (!info.Exists)
-        {
-            throw new InvalidDataException($"The backup file '{Path.GetFileName(path)}' is missing.");
-        }
-
-        if ((info.Attributes & FileAttributes.ReparsePoint) != 0)
-        {
-            throw new InvalidDataException($"The backup file '{Path.GetFileName(path)}' is a reparse point.");
-        }
-
-        if (info.Length > maxBytes)
-        {
-            throw new InvalidDataException(
-                $"The backup file '{Path.GetFileName(path)}' is {info.Length} bytes, above the {maxBytes} byte limit.");
-        }
-
-        byte[] buffer = new byte[info.Length];
-
-        using FileStream stream = new(
-            path, FileMode.Open, FileAccess.Read, FileShare.Read, CopyBufferBytes, FileOptions.SequentialScan);
-
-        int offset = 0;
-
-        while (offset < buffer.Length)
-        {
-            int read = await stream.ReadAsync(buffer.AsMemory(offset), token).ConfigureAwait(false);
-            if (read == 0)
-            {
-                throw new InvalidDataException($"The backup file '{Path.GetFileName(path)}' ended early.");
-            }
-
-            offset += read;
-        }
-
-        if (stream.ReadByte() != -1)
-        {
-            throw new InvalidDataException($"The backup file '{Path.GetFileName(path)}' grew while it was read.");
-        }
-
-        return buffer;
-    }
-
-    private static async Task<string> HashFileAsync(string path, long expectedBytes, CancellationToken token)
-    {
-        using FileStream stream = new(
-            path, FileMode.Open, FileAccess.Read, FileShare.Read, CopyBufferBytes, FileOptions.SequentialScan);
-        using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-
-        byte[] buffer = new byte[CopyBufferBytes];
-        long total = 0;
-
-        while (true)
-        {
-            int read = await stream.ReadAsync(buffer.AsMemory(0, buffer.Length), token).ConfigureAwait(false);
-            if (read == 0)
-            {
-                break;
-            }
-
-            total = checked(total + read);
-            hash.AppendData(buffer, 0, read);
-        }
-
-        if (total != expectedBytes)
-        {
-            throw new InvalidDataException(
-                $"'{Path.GetFileName(path)}' is {total} bytes, the manifest declares {expectedBytes}.");
-        }
-
-        return Convert.ToHexString(hash.GetHashAndReset());
-    }
-
     private static async Task WriteAtomicAsync(string targetPath, byte[] bytes, CancellationToken token)
     {
         string temporaryPath = targetPath + ".tmp";
@@ -1525,7 +1382,7 @@ public static partial class GlobalEdlBackup
         }
     }
 
-    private static bool IsSimpleFileName(string? name)
+    internal static bool IsSimpleFileName(string? name)
     {
         if (string.IsNullOrEmpty(name) || name.Length > 255)
         {

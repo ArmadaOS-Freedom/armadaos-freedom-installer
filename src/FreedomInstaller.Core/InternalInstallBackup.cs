@@ -82,10 +82,10 @@ public static partial class InternalInstallBackup
     public static Task<InternalBackupSet> CreateForFirstInstallAsync(
         EdlClient client,
         string chosenParent,
-        InternalDeviceCheckResult deviceCheck,
+        InternalDeviceCheckResult? deviceCheck,
         IProgress<InternalBackupProgress>? progress = null,
         CancellationToken token = default)
-        => CreateCoreAsync(client, chosenParent, progress, token, null, deviceCheck);
+        => CreateCoreAsync(client, chosenParent, progress, token, null, deviceCheck, includeBoardRecovery: true);
 
     /// <summary>
     /// Starts one first-install backup and forwards a per-file explicit diagnostic record for every
@@ -94,13 +94,13 @@ public static partial class InternalInstallBackup
     public static Task<InternalBackupSet> CreateForFirstInstallAsync(
         EdlClient client,
         string chosenParent,
-        InternalDeviceCheckResult deviceCheck,
+        InternalDeviceCheckResult? deviceCheck,
         IProgress<InternalBackupProgress>? progress,
         CancellationToken token,
         Action<DiagnosticBootFile> onAblCaptured)
     {
         ArgumentNullException.ThrowIfNull(onAblCaptured);
-        return CreateCoreAsync(client, chosenParent, progress, token, null, deviceCheck, onAblCaptured);
+        return CreateCoreAsync(client, chosenParent, progress, token, null, deviceCheck, onAblCaptured, includeBoardRecovery: true);
     }
 
     public static Task<InternalBackupSet> CreatePreparationSnapshotAsync(
@@ -117,7 +117,7 @@ public static partial class InternalInstallBackup
     private static async Task<InternalBackupSet> CreateCoreAsync(
         EdlClient client, string chosenParent, IProgress<InternalBackupProgress>? progress,
         CancellationToken token, InternalBackupSet? recovery, InternalDeviceCheckResult? deviceCheck = null,
-        Action<DiagnosticBootFile>? onAblCaptured = null)
+        Action<DiagnosticBootFile>? onAblCaptured = null, bool includeBoardRecovery = false)
     {
         token.ThrowIfCancellationRequested();
 
@@ -271,10 +271,8 @@ public static partial class InternalInstallBackup
 
             UpdatePartial(directory, state, profile, identity);
 
-            // The actual tables alone decide whether this capture also carries efisp: one exact label anywhere
-            // in the six tables opts in, and ResolveTargets below still enforces a single copy at LUN4 with a
-            // valid range before any partition range is read.
-            roles = SelectCaptureRoles(roles, tables);
+            // Select optional partitions from this device before resolving their unique extents.
+            roles = SelectCaptureRoles(roles, tables, includeBoardRecovery);
 
             IReadOnlyDictionary<string, PartitionTarget> targets = ResolveTargets(tables, geometries, roles);
 
@@ -534,27 +532,22 @@ public static partial class InternalInstallBackup
         return table;
     }
 
-    /// <summary>
-    /// Keeps <paramref name="roles"/> as they are unless one of the six fresh tables carries the exact
-    /// <c>efisp</c> label. Presence alone selects the optional role; the LUN4 placement, the single copy and the
-    /// range are still enforced afterwards by <see cref="ResolveTargets"/>, before any partition range is read.
-    /// </summary>
+    // ResolveTargets subsequently checks that each selected name occurs exactly once,
+    // on its assigned LUN, before any partition payload is read.
     private static InternalInstallBackupRoles SelectCaptureRoles(
-        InternalInstallBackupRoles roles,
-        IReadOnlyDictionary<int, GptTable> tables)
+        InternalInstallBackupRoles roles, IReadOnlyDictionary<int, GptTable> tables, bool includeBoardRecovery)
     {
-        foreach (int lun in LunOrder)
+        var selected = new HashSet<string>(roles.RequiredRoles, StringComparer.Ordinal);
+        foreach (var table in tables.Values)
         {
-            foreach (GptPartition partition in tables[lun].Partitions)
+            foreach (var partition in table.Partitions)
             {
-                if (string.Equals(partition.Name, InternalInstallBackupRoles.EfispRole, StringComparison.Ordinal))
-                {
-                    return roles.WithEfisp();
-                }
+                if (partition.Name == InternalInstallBackupRoles.EfispRole
+                    || (includeBoardRecovery && InternalInstallBackupRoles.IsBoardRecoveryRole(partition.Name)))
+                    selected.Add(partition.Name);
             }
         }
-
-        return roles;
+        return roles.ForCapturedRoles(selected);
     }
 
     /// <summary>

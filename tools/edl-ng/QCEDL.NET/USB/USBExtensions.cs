@@ -33,11 +33,15 @@ using QCEDL.NET.Todo;
 
 namespace QCEDL.NET.USB;
 
-public readonly record struct UsbDeviceInfo(string? PathName, string BusName, int DevInst, string? PortName);
+public readonly record struct UsbDeviceInfo(string? PathName, string BusName, int DevInst, string? PortName)
+{
+    public string? PhysicalDeviceObjectName { get; init; }
+    public string? InterfaceTarget { get; init; }
+}
 
 public class UsbExtensions
 {
-    public static UsbDeviceInfo[] GetDeviceInfos(Guid id)
+    public static UsbDeviceInfo[] GetDeviceInfos(Guid id, bool includePhysicalName = false)
     {
         List<UsbDeviceInfo> deviceInfos = [];
         var deviceInfoSet = nint.Zero;
@@ -139,7 +143,13 @@ public class UsbExtensions
                     var pathName = Marshal.PtrToStringUni(pDevicePathName);
                     var busName = GetBusName(pathName, deviceInfoSet, da);
                     var portName = GetPortName(deviceInfoSet, da);
-                    deviceInfos.Add(new(pathName, busName, da.DevInst, portName));
+                    deviceInfos.Add(new(pathName, busName, da.DevInst, portName)
+                    {
+                        InterfaceTarget = includePhysicalName ? GetInterfaceTarget(pathName) : null,
+                        PhysicalDeviceObjectName = includePhysicalName
+                            ? TryGetStringProperty(deviceInfoSet, da, new(new("A45C254E-DF1C-4EFD-8020-67D146A850E0"), 16))
+                            : null,
+                    });
                 }
                 finally
                 {
@@ -162,27 +172,46 @@ public class UsbExtensions
         return [.. deviceInfos];
     }
 
+    // Resolve the exact PnP interface in the global DOS namespace, never a reusable COM port alias.
+    private static unsafe string? GetInterfaceTarget(string? interfacePath)
+    {
+        if (interfacePath?.StartsWith(@"\\?\", StringComparison.Ordinal) != true)
+        {
+            return null;
+        }
+
+        const int capacity = 2048;
+        var targets = stackalloc char[capacity];
+        var length = QueryDosDeviceW(@"Global\" + interfacePath[4..], targets, capacity);
+        if (length is 0 or > capacity)
+        {
+            return null;
+        }
+
+        // QueryDosDevice returns the current mapping first, followed by possible old mappings.
+        var end = new ReadOnlySpan<char>(targets, (int)length).IndexOf('\0');
+        return end > 0 ? new string(targets, 0, end) : null;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern unsafe uint QueryDosDeviceW(string name, char* targets, uint capacity);
+
     private static string GetBusName(string? _, nint deviceInfoSet, SpDevinfoData deviceInfoData)
     {
-        var busName = "";
+        return TryGetStringProperty(deviceInfoSet, deviceInfoData,
+            new(new("540B947E-8B40-45BC-A8A2-6A0B894CBDA2"), 4)) ?? string.Empty;
+    }
 
+    private static string? TryGetStringProperty(nint deviceInfoSet, SpDevinfoData deviceInfoData, Devpropkey property)
+    {
         try
         {
-            busName = GetStringProperty(
-                deviceInfoSet,
-                deviceInfoData,
-                new(
-                    new(0x540b947e, 0x8b40, 0x45bc, 0xa8, 0xa2, 0x6a, 0x0b, 0x89, 0x4c, 0xbd, 0xa2),
-                    4
-                )
-            );
+            return GetStringProperty(deviceInfoSet, deviceInfoData, property);
         }
         catch (Exception)
         {
-            // ignored
+            return null;
         }
-
-        return busName;
     }
 
     private static unsafe string? GetPortName(nint deviceInfoSet, SpDevinfoData deviceInfoData)

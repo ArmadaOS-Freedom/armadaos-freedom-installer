@@ -1,4 +1,4 @@
-﻿using System.CommandLine;
+using System.CommandLine;
 using System.Globalization;
 using QCEDL.CLI.Commands;
 using QCEDL.CLI.Core;
@@ -149,6 +149,7 @@ rootCommand.AddGlobalOption(radxaWosOption);
 rootCommand.AddCommand(UploadLoaderCommand.Create(globalOptionsBinder));
 rootCommand.AddCommand(RamDumpCommand.Create(globalOptionsBinder));
 rootCommand.AddCommand(ResetCommand.Create(globalOptionsBinder));
+rootCommand.AddCommand(SelectBootLunCommand.Create(globalOptionsBinder));
 rootCommand.AddCommand(IdentifyCommand.Create(globalOptionsBinder));
 rootCommand.AddCommand(PrintGptCommand.Create(globalOptionsBinder));
 rootCommand.AddCommand(ReadPartitionCommand.Create(globalOptionsBinder));
