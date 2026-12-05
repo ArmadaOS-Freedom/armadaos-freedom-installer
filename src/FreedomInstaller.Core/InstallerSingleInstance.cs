@@ -14,7 +14,7 @@ public sealed class InstallerSingleInstance : IDisposable
     private readonly CancellationTokenSource _shutdown = new();
     private Task? _mutexWorker;
     private Task? _listener;
-    private Func<Task<bool>>? _requestClose;
+    private Func<CancellationToken, Task<bool>>? _requestClose;
     private bool _disposed;
 
     public InstallerSingleInstance() : this("ArmadaOS.Freedom.Installer") { }
@@ -91,7 +91,7 @@ public sealed class InstallerSingleInstance : IDisposable
     }
 
     /// <summary>The running installer's callback owns the decision to accept a normal window close.</summary>
-    public void Listen(Func<Task<bool>> requestClose) => Volatile.Write(ref _requestClose, requestClose);
+    public void Listen(Func<CancellationToken, Task<bool>> requestClose) => Volatile.Write(ref _requestClose, requestClose);
 
     private async Task ServeAsync(CancellationToken token)
     {
@@ -142,15 +142,52 @@ public sealed class InstallerSingleInstance : IDisposable
             byte status = OwnerChanged;
             if (owner == _ownerId)
             {
-                var requestClose = Volatile.Read(ref _requestClose);
-                bool accepted = requestClose is not null && await requestClose().ConfigureAwait(false);
-                status = accepted ? Closing : Busy;
+                await RespondToCloseRequestAsync(pipe, token).ConfigureAwait(false);
+                return;
             }
             await pipe.WriteAsync(new byte[] { status }, token).ConfigureAwait(false);
         }
         // The client disposes its pipe after reading the reply. In particular, Windows
         // can discard buffered reply bytes if we call Disconnect before that point.
         await pipe.ReadAsync(request.AsMemory(0, 1), token).ConfigureAwait(false);
+    }
+
+    private async Task RespondToCloseRequestAsync(NamedPipeServerStream pipe, CancellationToken deadline)
+    {
+        // The UI may be blocked while this request is queued. Revoke it when the client leaves
+        // or the request expires, and have the UI check the lease before closing the window.
+        using var lease = CancellationTokenSource.CreateLinkedTokenSource(deadline);
+        Task peerDone = WatchClosePeerAsync(pipe, lease);
+        try
+        {
+            var requestClose = Volatile.Read(ref _requestClose);
+            lease.Token.ThrowIfCancellationRequested();
+            bool accepted = requestClose is not null
+                && await requestClose(lease.Token).WaitAsync(lease.Token).ConfigureAwait(false);
+            await pipe.WriteAsync(new byte[] { accepted ? Closing : Busy }, lease.Token).ConfigureAwait(false);
+            await peerDone.ConfigureAwait(false);
+        }
+        finally
+        {
+            lease.Cancel();
+            await peerDone.ConfigureAwait(false);
+        }
+    }
+
+    private static async Task WatchClosePeerAsync(NamedPipeServerStream pipe, CancellationTokenSource lease)
+    {
+        try
+        {
+            // No additional request bytes are valid. Normally the peer closes after reading the reply.
+            await pipe.ReadAsync(new byte[1].AsMemory(), lease.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or OperationCanceledException)
+        {
+        }
+        finally
+        {
+            lease.Cancel();
+        }
     }
 
     private async Task<bool> ExchangeAsync(Guid owner, byte[] response)

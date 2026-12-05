@@ -314,10 +314,11 @@ public partial class MainWindow : Window
     private bool _closeConfirmed;
     private bool _closePromptActive;
 
-    internal async Task<bool> RequestReplacementCloseAsync() =>
+    internal async Task<bool> RequestReplacementCloseAsync(CancellationToken token) =>
         await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
         {
-            if (_busy || HasLiveDeviceSession || _internalInstallExecutionActive || _offlineUpgradeActive ||
+            if (token.IsCancellationRequested || _busy || HasLiveDeviceSession ||
+                _internalInstallExecutionActive || _offlineUpgradeActive ||
                 _offlineUpgradeCloseInProgress || _closePromptActive || OwnedWindows.Count != 0 ||
                 _preparationFailureLogsFlushing || !_preparationFailureLogWrites.IsCompleted ||
                 !EnvironmentCheckButton.IsEnabled)

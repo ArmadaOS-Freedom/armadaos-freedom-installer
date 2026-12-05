@@ -38,7 +38,8 @@ public partial class App : Application
         MainWindow = window;
         ShutdownMode = ShutdownMode.OnMainWindowClose;
         window.Show();
-        _instance.Listen(() => Dispatcher.InvokeAsync(window.TryCloseForReplacement).Task);
+        _instance.Listen(token => Dispatcher.InvokeAsync(
+            () => !token.IsCancellationRequested && window.TryCloseForReplacement()).Task);
     }
 
     protected override void OnExit(ExitEventArgs e)

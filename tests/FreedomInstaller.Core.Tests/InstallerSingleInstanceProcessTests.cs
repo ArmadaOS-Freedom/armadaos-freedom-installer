@@ -175,6 +175,32 @@ public sealed class InstallerSingleInstanceProcessTests
         await relaunch.ExitedAsync();
     }
 
+    [Fact]
+    public async Task Expired_replacement_cannot_close_the_owner_when_its_ui_resumes()
+    {
+        string name = Guid.NewGuid().ToString("N");
+        using var owner = new Probe(name, "delayed-close");
+        await owner.EnterAsync("Started");
+        using var newcomer = new Probe(name, "short-timeout");
+        await newcomer.EnterAsync("Choose");
+
+        newcomer.Send("replace");
+        await owner.ExpectAsync("CloseRequested");
+        await newcomer.ExpectAsync("Unavailable");
+        await newcomer.ExitedAsync();
+
+        owner.Send("dispatch");
+        await owner.ExpectAsync("CloseSuppressed");
+        using var observer = new Probe(name);
+        await observer.EnterAsync("Choose");
+        observer.Send("cancel");
+        await observer.ExpectAsync("Cancelled");
+        await observer.ExitedAsync();
+
+        owner.Send("exit");
+        await owner.ExitedAsync();
+    }
+
     private sealed class Probe : IDisposable
     {
         private readonly Process _process;

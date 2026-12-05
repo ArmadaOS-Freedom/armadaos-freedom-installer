@@ -12,10 +12,12 @@ internal static class InstallerInstanceProbe
     {
         if (args.Length == 0) return 0;
         if (args.Length != 3 || args[0] != "--instance-probe" || !Guid.TryParseExact(args[1], "N", out _) ||
-            args[2] is not ("idle" or "busy" or "handoff" or "immediate"))
+            args[2] is not ("idle" or "busy" or "handoff" or "immediate" or "delayed-close" or "short-timeout"))
             return 2;
 
-        using var instance = new InstallerSingleInstance("AFt." + args[1][..12], TimeSpan.FromSeconds(12));
+        var deferredClose = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var timeout = TimeSpan.FromSeconds(args[2] is "delayed-close" or "short-timeout" ? 2 : 12);
+        using var instance = new InstallerSingleInstance("AFt." + args[1][..12], timeout);
         Console.WriteLine("Ready");
         if (await Console.In.ReadLineAsync() != "enter") return 2;
 
@@ -30,13 +32,25 @@ internal static class InstallerInstanceProbe
         var result = await pending;
         if (result == InstanceStartResult.Started)
         {
-            instance.Listen(() =>
+            instance.Listen(async token =>
             {
                 Console.WriteLine("CloseRequested");
-                return Task.FromResult(args[2] != "busy");
+                if (args[2] == "delayed-close")
+                {
+                    await deferredClose.Task;
+                    Console.WriteLine(token.IsCancellationRequested ? "CloseSuppressed" : "ClosedLate");
+                    return !token.IsCancellationRequested;
+                }
+
+                return args[2] != "busy";
             });
         }
         Console.WriteLine(result);
+        if (result == InstanceStartResult.Started && args[2] == "delayed-close")
+        {
+            if (await Console.In.ReadLineAsync() != "dispatch") return 2;
+            deferredClose.SetResult();
+        }
         if (result == InstanceStartResult.Started && await Console.In.ReadLineAsync() != "exit")
             return 2;
         return 0;
