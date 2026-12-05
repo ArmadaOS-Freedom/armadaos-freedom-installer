@@ -10,6 +10,7 @@
                 <ResourceInclude x:Key="Light" Source="/Themes/Light.axaml" />
                 <ResourceInclude x:Key="Dark" Source="/Themes/Dark.axaml" />
             </ResourceDictionary.ThemeDictionaries>
+            <FontFamily x:Key="InstallerFontFamily">PingFang SC, Helvetica Neue, Arial</FontFamily>
         </ResourceDictionary>
     </Application.Resources>
 

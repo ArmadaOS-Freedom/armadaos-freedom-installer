@@ -471,6 +471,14 @@ public partial class MainWindow
                 return;
             }
 
+            // With no maintenance session there is nothing to confirm or disconnect.
+            // Let this Close complete normally instead of recursively closing the same idle window.
+            if (_bootMaintenanceBackend is null && !ProtectedBootMaintenanceState
+                && !_internalInstallOperationActive && !HasInternalInstallLiveEdlState)
+            {
+                return;
+            }
+
             // 自己 / 共享的任何活动操作：一律阻止关闭，等当前操作返回。
             if (_bootMaintenanceOperationActive || _internalInstallOperationActive)
             {

@@ -52,8 +52,18 @@ public partial class MainWindow
     /// 安全重启前提：没有任何进行中的准备、维护、内部安装现场、受保护卸载、TF 安装
     /// 工作流或导入任务。真实备份 / 9008 / 已准备上下文 / TF 受保护状态在场时一律拒绝提升。
     /// </summary>
-    private bool CanRelaunchForTfReaderSafely =>
+    private bool CanRelaunchInstallerSafely =>
         !_busy
+        && !_diagnosticExporting
+        && !_environmentDriverInstalling
+        && _activeWorkCompletion is not { Task.IsCompleted: false }
+        && !HasGlobalRecoveryProtectedState
+        && !_offlineUpgradeActive
+        && !_offlineUpgradeCloseInProgress
+        && _offlineSsh is null
+        && _offlinePackage is null
+        && _bootMaintenanceBackend is null
+        && _userdataUninstallBackend is null
         && !_internalInstallOperationActive
         && !HasInternalInstallLiveEdlState
         && !HasProtectedUninstallState
@@ -93,7 +103,7 @@ public partial class MainWindow
     /// </summary>
     private async Task<bool> TryRelaunchForTfReaderAsync()
     {
-        if (!CanRelaunchForTfReaderSafely)
+        if (!CanRelaunchInstallerSafely)
         {
             var blocked = M("Dynamic.TfElevation.BeforeWork");
             AppendLocalizedLog(blocked);
@@ -119,6 +129,7 @@ public partial class MainWindow
             WindowStyle = ProcessWindowStyle.Normal,
         };
         startInfo.ArgumentList.Add("--tf-reader");
+        startInfo.ArgumentList.Add(App.WaitForPreviousInstanceArgument);
 
         _tfReaderElevationPending = true;
         _busy = true;

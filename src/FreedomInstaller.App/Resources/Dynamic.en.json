@@ -1,4 +1,11 @@
 {
+  "Dynamic.SingleInstance.Title": "ArmadaOS Freedom Installer",
+  "Dynamic.SingleInstance.Prompt": "An installer is already open on this computer. Keep the existing window, or close it and open this version?",
+  "Dynamic.SingleInstance.Keep": "Keep existing window",
+  "Dynamic.SingleInstance.Acknowledge": "OK",
+  "Dynamic.SingleInstance.Replace": "Close existing window and open this version",
+  "Dynamic.SingleInstance.Busy": "The existing installer is working or waiting for your input. Return to that window and finish or leave the current step, then try again.",
+  "Dynamic.SingleInstance.Unavailable": "This installer could not confirm that it can start safely. Close any open installer and try again. If it is running under another account, close it from that account.",
   "Dynamic.BootMaintenance.Repair.RiskAbl": "I confirm repairing the current Android boot, restoring compatible ABL from this tablet's original backup as listed above, and re-signing the boot verification chain. Android and Linux data and partitions are preserved; Android will not be initialized.",
   "Dynamic.Diagnostics.Export": "Export diagnostic bundle",
   "Dynamic.Diagnostics.Options": "Diagnostic options",
