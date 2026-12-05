@@ -196,9 +196,30 @@ public sealed class Tb322fcAbl188CompatibilityTests
             GuardRoles(proof!));
     }
 
+    [Fact]
+    public void UnlockedOemRootsReplaceBothSlotsAndGuardTheirXbl()
+    {
+        using var fixture = new DirectAvbSourceTestFixture(DirectAvbSourceKind.Oem);
+        using var candidate = Candidate(4096);
+
+        object? proof = CreateDirectWithAbl188(
+            BootloaderState.Unlocked,
+            SelfSourcedBothSlots(),
+            OriginalRootKeys(fixture),
+            CurrentVbmeta(fixture),
+            Targets(candidate.Path, 4096),
+            candidate.File);
+
+        Assert.NotNull(proof);
+        Assert.Equal(new[] { "abl_a", "abl_b" }, ReplacementRoles(proof!));
+        Assert.Equal(
+            new[] { "abl_a", "abl_b", "xbl_config_a", "xbl_config_b" },
+            GuardRoles(proof!));
+    }
+
     [Theory]
     [InlineData("TB323FU", "Locked")]
-    [InlineData("TB322FC", "Unlocked")]
+    [InlineData("TB323FU", "Unlocked")]
     [InlineData("TB322FC", "Unknown")]
     public void NonApplicableModelOrLockStateReturnsNull(string model, string stateName)
     {

@@ -131,21 +131,50 @@ public sealed class Tb710fuAospAblCompatibilityTests
         Assert.Contains("TB710FU", error.Message);
     }
 
-    [Theory]
-    [InlineData("Unlocked")]
-    [InlineData("Unknown")]
-    public void NonLockedStateReturnsNull(string stateName)
+    [Fact]
+    public void UnlockedOemRootsReplaceBothSlotsWithThePinnedLoader()
+    {
+        using var fixture = new DirectAvbSourceTestFixture(DirectAvbSourceKind.Oem);
+        using var candidate = Candidate(4096);
+        var targets = Targets(candidate.Path, 4096);
+
+        object? proof = CreateDirectWithPinnedAbl(
+            BootloaderState.Unlocked,
+            SelfSourcedBothSlots(),
+            OriginalRootKeys(fixture),
+            CurrentVbmeta(fixture),
+            targets,
+            candidate.File);
+
+        Assert.NotNull(proof);
+        Assert.Equal(new[] { "abl_a", "abl_b" }, ReplacementRoles(proof!));
+        Assert.Equal(new[] { "abl_a", "abl_b" }, GuardRoles(proof!));
+        Assert.True(MatchesReplacement(proof!, "abl_a", targets["abl_a"], candidate.File));
+        Assert.True(MatchesReplacement(proof!, "abl_b", targets["abl_b"], candidate.File));
+    }
+
+    [Fact]
+    public void UnknownStateReturnsNull()
     {
         using var fixture = new DirectAvbSourceTestFixture(DirectAvbSourceKind.Oem);
         using var candidate = Candidate(4096);
 
         Assert.Null(CreateDirectWithPinnedAbl(
-            Enum.Parse<BootloaderState>(stateName),
+            BootloaderState.Unknown,
             SelfSourcedBothSlots(),
             OriginalRootKeys(fixture),
             CurrentVbmeta(fixture),
             Targets(candidate.Path, 4096),
             candidate.File));
+    }
+
+    [Theory]
+    [InlineData("Locked", true)]
+    [InlineData("Unlocked", true)]
+    [InlineData("Unknown", false)]
+    public void PinnedLoaderReplacesForKnownLockStatesOnly(string stateName, bool expected)
+    {
+        Assert.Equal(expected, PinnedAospAbl.ReplacesForLockState(Enum.Parse<BootloaderState>(stateName)));
     }
 
     [Fact]

@@ -126,6 +126,15 @@ internal sealed class PinnedAospAbl
         _ => null,
     };
 
+    /// <summary>
+    /// The lock states for which the pinned loader replaces a live ABL whose effective key is not AOSP.
+    /// A locked bootloader needs it to accept the AOSP-resigned chain; on an unlocked one the replacement
+    /// keeps the same reviewed loader on every first install, independent of the lock state. An unknown
+    /// state is not a fact about the device and never authorizes an ABL write.
+    /// </summary>
+    internal static bool ReplacesForLockState(BootloaderState lockState) =>
+        lockState is BootloaderState.Locked or BootloaderState.Unlocked;
+
     internal bool IsBundled =>
         typeof(PinnedAospAbl).Assembly.GetManifestResourceInfo(ResourceName) is not null;
 

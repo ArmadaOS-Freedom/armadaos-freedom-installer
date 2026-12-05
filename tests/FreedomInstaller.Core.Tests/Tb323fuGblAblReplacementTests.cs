@@ -457,9 +457,14 @@ public sealed class Tb323fuGblAblReplacementTests
     }
 
     [Fact]
-    public async Task UnlockedTb323fu_NeverReplacesGblAblEvenWhenLiveAblIsIncompatible()
+    public async Task UnlockedTb323fu_WithoutBundled088_KeepsAospResignEvenWhenLiveAblIsIncompatible()
     {
-        string caseDir = _g5.NewCaseDirectory(nameof(UnlockedTb323fu_NeverReplacesGblAblEvenWhenLiveAblIsIncompatible));
+        if (Tb323fuAbl088Assets.IsBundled)
+        {
+            return;
+        }
+
+        string caseDir = _g5.NewCaseDirectory(nameof(UnlockedTb323fu_WithoutBundled088_KeepsAospResignEvenWhenLiveAblIsIncompatible));
         VerifiedEdlFile incompatibleAbl = WriteDeterministicFile(
             caseDir,
             "abl-055.img",
@@ -486,6 +491,53 @@ public sealed class Tb323fuGblAblReplacementTests
         Assert.Equal(InternalInstallBootTrustMode.AospResigned, prepared.BootTrustMode);
         Assert.Empty(prepared.GblAblReplacementSlots);
         Assert.Empty(prepared.Abl188ReplacementSlots);
+    }
+
+    [Theory]
+    [InlineData("a")]
+    [InlineData("b")]
+    public async Task UnlockedTb323fu_WithBundled088_ReplacesIncompatibleAblLikeLocked(string currentSlot)
+    {
+        if (!Tb323fuAbl088Assets.IsBundled)
+        {
+            return;
+        }
+
+        string caseDir = _g5.NewCaseDirectory(
+            nameof(UnlockedTb323fu_WithBundled088_ReplacesIncompatibleAblLikeLocked) + "-" + currentSlot);
+        VerifiedEdlFile compatibleAbl = await Tb323fuAbl088Assets.StageAsync(caseDir, CancellationToken.None);
+        VerifiedEdlFile incompatibleAbl = WriteDeterministicFile(
+            caseDir,
+            "abl-055.img",
+            Tb323fuAbl088Assets.ImageLength,
+            0x4C);
+        VerifiedEdlFile xbl = WriteVerifiedFile(caseDir, "xbl-gen5.elf", BuildSyntheticGen5XblConfig());
+
+        using var source = new GblDirectSourceFixture(
+            region: "PRC",
+            mismatchParentBootChild: false,
+            androidTextOffset: null,
+            customAbl: compatibleAbl,
+            customXbl: xbl);
+
+        var overrides = new Dictionary<string, VerifiedEdlFile>(StringComparer.Ordinal)
+        {
+            ["abl_" + currentSlot] = incompatibleAbl,
+        };
+
+        using DirectInstallReadyTestSession session = await DirectInstallReadyTestSession.CreateAsync(
+            _g5.Toolchain,
+            _raw,
+            currentSlot: currentSlot,
+            avbSourceKind: DirectAvbSourceKind.Oem,
+            observedFastbootLockState: BootloaderState.Unlocked,
+            gblSources: source,
+            sourceOverrides: overrides);
+
+        InternalInstallPrepared prepared = session.Backend.Prepared;
+        Assert.Equal(InternalInstallBootTrustMode.GblPreserveOem, prepared.BootTrustMode);
+        Assert.Empty(prepared.Abl188ReplacementSlots);
+        Assert.Equal(new[] { currentSlot }, prepared.GblAblReplacementSlots);
     }
 
     [Fact]

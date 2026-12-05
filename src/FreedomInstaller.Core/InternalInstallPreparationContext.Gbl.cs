@@ -492,17 +492,26 @@ internal sealed partial class InternalInstallPreparationContext
         CancellationToken ct,
         bool allowBundledAblReplacement = false)
     {
-        if (fastbootLockState == BootloaderState.Unlocked)
+        // Only TB323FU has a GBL replacement loader (088), and only the direct install opts into it. TB322FC and
+        // TB710FU replace their ABL through their own pinned AOSP-capable loader before this gate, never here.
+        bool canReplaceWithPinned088 = allowBundledAblReplacement
+            && fastbootLockState is (BootloaderState.Locked or BootloaderState.Unlocked)
+            && string.Equals(backup.Model, "TB323FU", StringComparison.Ordinal)
+            && Tb323fuAbl088Assets.IsBundled;
+
+        // An unlocked bootloader accepts the AOSP re-signed chain, so without the 088 replacement it keeps that
+        // path (a null result) and never depends on the optional asset.
+        if (fastbootLockState == BootloaderState.Unlocked && !canReplaceWithPinned088)
         {
             ct.ThrowIfCancellationRequested();
             return null;
         }
 
-        if (fastbootLockState is not (BootloaderState.Locked or BootloaderState.Unknown))
+        if (fastbootLockState is not (BootloaderState.Locked or BootloaderState.Unknown or BootloaderState.Unlocked))
         {
             throw new InvalidOperationException(
-                "requires-compatible-bootloader: only the defined Locked or Unknown lock facts continue the GBL "
-                + "algorithm; an undefined BootloaderState value is refused.");
+                "requires-compatible-bootloader: only the defined Locked, Unknown or Unlocked lock facts continue the "
+                + "GBL algorithm; an undefined BootloaderState value is refused.");
         }
 
         ct.ThrowIfCancellationRequested();
@@ -546,10 +555,6 @@ internal sealed partial class InternalInstallPreparationContext
             return null;
         }
 
-        bool canReplaceWithPinned088 = allowBundledAblReplacement
-            && fastbootLockState == BootloaderState.Locked
-            && string.Equals(backup.Model, "TB323FU", StringComparison.Ordinal)
-            && Tb323fuAbl088Assets.IsBundled;
         int initialClaimCount = claims.Count;
         VerifiedEdlFile? stagedReplacement = null;
         GblAblBytes? replacementAblBytes = null;
