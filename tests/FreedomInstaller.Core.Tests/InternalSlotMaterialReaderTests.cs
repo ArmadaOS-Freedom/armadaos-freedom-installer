@@ -1611,6 +1611,297 @@ public sealed class InternalSlotMaterialReaderTests
         Assert.False(page8192.LoaderBudget.KnownLoaderMatch);
     }
 
+    // ------------------------------------ a reviewed ABL with an xbl_config build no hash list knows
+
+    private const string Tb710fu279AblSha =
+        "6cfa16e65c2dadd0fc557dd356e6c383c693b4c3b7f0a651d92bb9f6e38b74a8";
+    private const string Tb710fu495AblSha =
+        "1cdc214a8f5cbd24878ccba205cf71c61be998696181d0933e3500113f326d72";
+    private const string ReviewedAblProfile = "reviewed-abl-xbl-config-kernel-region-derived";
+    private const string UnlistedXblSha =
+        "29c8f726eef485b5c409bf79f2fe542cdbaa4c74afdb7dc30c0e4a56264701dd";
+
+    [Fact]
+    public async Task Reviewed_abl_budget_is_not_lent_to_the_other_slot()
+    {
+        // Slot a qualifies through its own xbl_config; slot b's xbl_config is not checked by that, so slot b
+        // keeps the conservative policy instead of borrowing a's window.
+        using var work = new WorkDir();
+        byte[] kernel = MakeArm64(320);
+        InternalSlotLoaderBudget? slotA = InvokeReviewedAblBudget(
+            Tb710fu279AblSha, 1048576, BuildKernelRegionXbl(0xA8000000UL, 0x10000000UL), 4096, 10633132);
+        Assert.NotNull(slotA);
+        Assert.True(slotA!.KnownLoaderMatch);
+        Assert.Equal(ReviewedAblProfile, slotA.Profile);
+
+        InternalSlotMaterial material = await ResolveWithPeerAsync(work, kernel, "b", slotA, "a");
+        Assert.False(material.LoaderBudget.KnownLoaderMatch);
+        Assert.Equal(134217728L, material.LoaderBudget.MaxRawBytes);
+    }
+
+    [Theory]
+    [InlineData(Tb710fu279AblSha)]
+    [InlineData(Tb710fu495AblSha)]
+    public void Reviewed_abl_gets_the_window_budget_from_an_unlisted_xbl_config_with_its_kernel_region(string ablSha)
+    {
+        // A newer xbl_config build (a later factory image or OTA, e.g. TB710FU ZUXOS 1.5.04.519) that declares the
+        // reviewed Kernel region still gets the window once the ABL itself is a reviewed loader.
+        byte[] xbl = BuildKernelRegionXbl(0xA8000000UL, 0x10000000UL);
+        InternalSlotLoaderBudget? budget = InvokeReviewedAblBudget(ablSha, 1048576, xbl, 4096, 10633132);
+
+        Assert.NotNull(budget);
+        Assert.True(budget!.KnownLoaderMatch);
+        Assert.Equal(ReviewedAblProfile, budget.Profile);
+        Assert.Equal(268435456L - 524288 - 10633216 - 8192 - 2097152, budget.MaxRawBytes);
+        Assert.Contains("memory node memory@A8000000 with MemLabel = Kernel", budget.Evidence);
+        Assert.Contains(UnlistedXblSha, budget.Evidence);
+        Assert.Contains("align_up(10633132, 4096)", budget.Formula);
+
+        // Hash spelling does not matter.
+        Assert.NotNull(InvokeReviewedAblBudget(ablSha.ToUpperInvariant(), 1048576, xbl, 4096, 10633132));
+    }
+
+    [Fact]
+    public void Reviewed_abl_budget_needs_a_listed_abl_the_reviewed_page_and_the_exact_kernel_region()
+    {
+        byte[] xbl = BuildKernelRegionXbl(0xA8000000UL, 0x10000000UL);
+
+        // An unlisted ABL (the pre-OTA Lenovo-keyed loader, or a TB322FC one) is not evidence by itself.
+        Assert.Null(InvokeReviewedAblBudget(Tb710fuPreOtaAblSha, 1048576, xbl, 4096, 10633132));
+        Assert.Null(InvokeReviewedAblBudget(KnownAblSha, 1048576, xbl, 4096, 10633132));
+        Assert.Null(InvokeReviewedAblBudget(Tb710fu279AblSha, 1048575, xbl, 4096, 10633132));
+        Assert.Null(InvokeReviewedAblBudget(Tb710fu279AblSha, 1048576, xbl, 2048, 10633132));
+
+        // A shrunk region, another base, the other label spelling or no Kernel node at all keep the conservative
+        // policy.
+        Assert.Null(InvokeReviewedAblBudget(
+            Tb710fu279AblSha, 1048576, BuildKernelRegionXbl(0xA8000000UL, 0x0FFFF000UL), 4096, 10633132));
+        Assert.Null(InvokeReviewedAblBudget(
+            Tb710fu279AblSha, 1048576, BuildKernelRegionXbl(0xC7800000UL, 0x10000000UL), 4096, 10633132));
+        Assert.Null(InvokeReviewedAblBudget(
+            Tb710fu279AblSha, 1048576, BuildKernelRegionXbl(0xA8000000UL, 0x10000000UL, "mem-label"), 4096, 10633132));
+        Assert.Null(InvokeReviewedAblBudget(
+            Tb710fu279AblSha, 1048576, Ascii("xbl-config-unknown-bytes"), 4096, 10633132));
+    }
+
+    [Fact]
+    public void Kernel_region_matcher_reports_the_node_base_for_the_requested_label_spelling()
+    {
+        Assert.True(InternalSlotLoaderStructure.TryMatchKernelRegion(
+            BuildKernelRegionXbl(0xA8000000UL, 0x10000000UL), "MemLabel", CancellationToken.None, out ulong kernelBase));
+        Assert.Equal(0xA8000000UL, kernelBase);
+
+        Assert.True(InternalSlotLoaderStructure.TryMatchKernelRegion(
+            BuildKernelRegionXbl(0xA8000000UL, 0x10000000UL, "mem-label"), "mem-label", CancellationToken.None,
+            out kernelBase));
+        Assert.Equal(0xA8000000UL, kernelBase);
+
+        Assert.False(InternalSlotLoaderStructure.TryMatchKernelRegion(
+            BuildKernelRegionXbl(0xA8000000UL, 0x0FFFF000UL), "MemLabel", CancellationToken.None, out kernelBase));
+        Assert.Equal(0UL, kernelBase);
+        Assert.False(InternalSlotLoaderStructure.TryMatchKernelRegion(
+            BuildKernelRegionXbl(0xA8000000UL, 0x10000000UL), "mem-label", CancellationToken.None, out _));
+        Assert.False(InternalSlotLoaderStructure.TryMatchKernelRegion(
+            null!, "MemLabel", CancellationToken.None, out _));
+        Assert.False(InternalSlotLoaderStructure.TryMatchKernelRegion(
+            BuildKernelRegionXbl(0xA8000000UL, 0x10000000UL), string.Empty, CancellationToken.None, out _));
+    }
+
+    [Fact]
+    public async Task Reader_budgets_a_slot_with_the_bundled_tb710fu_abl_and_an_unlisted_xbl_config()
+    {
+        byte[]? pinned = ReadBundledTb710fuAbl();
+        if (pinned is null)
+        {
+            // The pinned loader is an optional build input (BundledTb710fuAospAbl).
+            return;
+        }
+
+        using var work = new WorkDir();
+        byte[] kernel = MakeArm64(320);
+        InternalSlotMaterial material = await ResolveAsync(
+            work, kernel, slot: "b", abl: pinned, xbl: BuildKernelRegionXbl(0xA8000000UL, 0x10000000UL));
+        Assert.True(material.LoaderBudget.KnownLoaderMatch);
+        Assert.Equal(ReviewedAblProfile, material.LoaderBudget.Profile);
+        Assert.True(material.LoaderBudget.MaxRawBytes > 134217728L);
+
+        // The same xbl_config next to an unlisted ABL stays on the conservative policy.
+        InternalSlotMaterial other = await ResolveAsync(
+            work, kernel, slot: "b", xbl: BuildKernelRegionXbl(0xA8000000UL, 0x10000000UL));
+        Assert.False(other.LoaderBudget.KnownLoaderMatch);
+        Assert.Equal(134217728L, other.LoaderBudget.MaxRawBytes);
+    }
+
+    /// <summary>
+    /// Real TB710FU xbl_config captures (xbl_config*.img / xbl_config*.bin) must declare the Kernel region the
+    /// reviewed ABLs are listed with. Skipped unless TB710FU_LIVE_PARTITIONS names a directory holding some.
+    /// </summary>
+    [Fact]
+    public void Tb710fu_live_xbl_configs_declare_the_reviewed_kernel_region()
+    {
+        string? directory = Environment.GetEnvironmentVariable("TB710FU_LIVE_PARTITIONS");
+        if (string.IsNullOrWhiteSpace(directory))
+        {
+            return;
+        }
+
+        string[] files = Directory.GetFiles(Path.GetFullPath(directory), "xbl_config*");
+        if (files.Length == 0)
+        {
+            return;
+        }
+
+        foreach (string file in files)
+        {
+            byte[] xbl = File.ReadAllBytes(file);
+            Assert.True(
+                InternalSlotLoaderStructure.TryMatchKernelRegion(xbl, "MemLabel", CancellationToken.None, out ulong kernelBase),
+                Path.GetFileName(file));
+            Assert.Equal(0xA8000000UL, kernelBase);
+            Assert.NotNull(InvokeReviewedAblBudget(Tb710fu279AblSha, 1048576, xbl, 4096, 10633132));
+        }
+    }
+
+    private static byte[]? ReadBundledTb710fuAbl()
+    {
+        using Stream? resource = typeof(InternalSlotMaterialReader).Assembly
+            .GetManifestResourceStream("FreedomInstaller.Tb710fu.AospAbl.img");
+        if (resource is null)
+        {
+            return null;
+        }
+
+        using var copy = new MemoryStream();
+        resource.CopyTo(copy);
+        byte[] bytes = copy.ToArray();
+        Assert.Equal(Tb710fu279AblSha, ShaHex(bytes));
+        return bytes;
+    }
+
+    private static InternalSlotLoaderBudget? InvokeReviewedAblBudget(
+        string ablSha, long ablBytes, byte[] xbl, int pageSize, long total)
+    {
+        MethodInfo method = typeof(InternalSlotMaterialReader).GetMethod(
+            "TryComputeReviewedAblBudget", BindingFlags.NonPublic | BindingFlags.Static)
+            ?? throw new InvalidOperationException("TryComputeReviewedAblBudget not found");
+        return (InternalSlotLoaderBudget?)method.Invoke(
+            null, new object[] { ablSha, ablBytes, UnlistedXblSha, xbl, pageSize, total, CancellationToken.None });
+    }
+
+    /// <summary>
+    /// A minimal ELF64 xbl_config whose single LOAD segment is an FDT with
+    /// /soc/memorymap/memory@&lt;base&gt; { device_type = "memory"; MemLabel = "Kernel"; reg = &lt;base size&gt;; }
+    /// (<c>MemLabel</c> is the SM8650 spelling of the label property; the TB322FC loaders spell it mem-label).
+    /// </summary>
+    private static byte[] BuildKernelRegionXbl(
+        ulong kernelBase, ulong kernelSize, string labelProperty = "MemLabel")
+    {
+        var strings = new MemoryStream();
+        int StringOffset(string name)
+        {
+            int at = (int)strings.Length;
+            strings.Write(Ascii(name + "\0"));
+            return at;
+        }
+
+        int deviceType = StringOffset("device_type");
+        int memLabel = StringOffset(labelProperty);
+        int reg = StringOffset("reg");
+
+        var structure = new MemoryStream();
+        void Token(uint value)
+        {
+            byte[] b = new byte[4];
+            BinaryPrimitives.WriteUInt32BigEndian(b, value);
+            structure.Write(b);
+        }
+        void Pad()
+        {
+            while (structure.Length % 4 != 0)
+            {
+                structure.WriteByte(0);
+            }
+        }
+        void Begin(string name)
+        {
+            Token(1);
+            structure.Write(Ascii(name + "\0"));
+            Pad();
+        }
+        void Property(int nameOffset, byte[] value)
+        {
+            Token(3);
+            Token((uint)value.Length);
+            Token((uint)nameOffset);
+            structure.Write(value);
+            Pad();
+        }
+
+        byte[] regValue = new byte[16];
+        BinaryPrimitives.WriteUInt64BigEndian(regValue.AsSpan(0), kernelBase);
+        BinaryPrimitives.WriteUInt64BigEndian(regValue.AsSpan(8), kernelSize);
+
+        Begin(string.Empty);
+        Begin("soc");
+        Begin("memorymap");
+        Begin("memory@" + kernelBase.ToString("X", System.Globalization.CultureInfo.InvariantCulture));
+        Property(deviceType, Ascii("memory\0"));
+        Property(memLabel, Ascii("Kernel\0"));
+        Property(reg, regValue);
+        Token(2);
+        Token(2);
+        Token(2);
+        Token(2);
+        Token(9);
+
+        const int FdtHeader = 40;
+        const int Reservation = FdtHeader;
+        int structOffset = Reservation + 16;
+        int stringsOffset = structOffset + (int)structure.Length;
+        int total = stringsOffset + (int)strings.Length;
+        byte[] fdt = new byte[(total + 7) & ~7];
+        BinaryPrimitives.WriteUInt32BigEndian(fdt.AsSpan(0), 0xD00DFEEDu);
+        BinaryPrimitives.WriteUInt32BigEndian(fdt.AsSpan(4), (uint)fdt.Length);
+        BinaryPrimitives.WriteUInt32BigEndian(fdt.AsSpan(8), (uint)structOffset);
+        BinaryPrimitives.WriteUInt32BigEndian(fdt.AsSpan(12), (uint)stringsOffset);
+        BinaryPrimitives.WriteUInt32BigEndian(fdt.AsSpan(16), Reservation);
+        BinaryPrimitives.WriteUInt32BigEndian(fdt.AsSpan(20), 17);
+        BinaryPrimitives.WriteUInt32BigEndian(fdt.AsSpan(24), 16);
+        BinaryPrimitives.WriteUInt32BigEndian(fdt.AsSpan(32), (uint)strings.Length);
+        BinaryPrimitives.WriteUInt32BigEndian(fdt.AsSpan(36), (uint)structure.Length);
+        structure.ToArray().CopyTo(fdt, structOffset);
+        strings.ToArray().CopyTo(fdt, stringsOffset);
+
+        const int ElfHeader = 64;
+        const int Program = 56;
+        int payload = ElfHeader + Program;
+        byte[] elf = new byte[payload + fdt.Length];
+        elf[0] = 0x7F;
+        elf[1] = (byte)'E';
+        elf[2] = (byte)'L';
+        elf[3] = (byte)'F';
+        elf[4] = 2;
+        elf[5] = 1;
+        elf[6] = 1;
+        BinaryPrimitives.WriteUInt16LittleEndian(elf.AsSpan(16), 2);
+        BinaryPrimitives.WriteUInt16LittleEndian(elf.AsSpan(18), 0xB7);
+        BinaryPrimitives.WriteUInt32LittleEndian(elf.AsSpan(20), 1);
+        BinaryPrimitives.WriteUInt64LittleEndian(elf.AsSpan(32), ElfHeader);
+        BinaryPrimitives.WriteUInt16LittleEndian(elf.AsSpan(52), ElfHeader);
+        BinaryPrimitives.WriteUInt16LittleEndian(elf.AsSpan(54), Program);
+        BinaryPrimitives.WriteUInt16LittleEndian(elf.AsSpan(56), 1);
+        BinaryPrimitives.WriteUInt32LittleEndian(elf.AsSpan(ElfHeader), 1u);
+        BinaryPrimitives.WriteUInt32LittleEndian(elf.AsSpan(ElfHeader + 4), 4u);
+        BinaryPrimitives.WriteUInt64LittleEndian(elf.AsSpan(ElfHeader + 8), (ulong)payload);
+        BinaryPrimitives.WriteUInt64LittleEndian(elf.AsSpan(ElfHeader + 16), 0x10000UL);
+        BinaryPrimitives.WriteUInt64LittleEndian(elf.AsSpan(ElfHeader + 24), 0x10000UL);
+        BinaryPrimitives.WriteUInt64LittleEndian(elf.AsSpan(ElfHeader + 32), (ulong)fdt.Length);
+        BinaryPrimitives.WriteUInt64LittleEndian(elf.AsSpan(ElfHeader + 40), (ulong)fdt.Length);
+        BinaryPrimitives.WriteUInt64LittleEndian(elf.AsSpan(ElfHeader + 48), 1UL);
+        fdt.CopyTo(elf, payload);
+        return elf;
+    }
+
     private static InternalSlotLoaderBudget InvokeBudget(
         string ablSha, long ablBytes, string xblSha, long xblBytes,
         int pageSize, long bootRamdisk, long vendorRamdisk, long initRamdisk,
