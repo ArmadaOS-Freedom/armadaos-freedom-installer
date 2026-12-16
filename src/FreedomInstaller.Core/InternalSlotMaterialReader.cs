@@ -1014,7 +1014,7 @@ public static class InternalSlotMaterialReader
     /// <summary>
     /// The window budget an unidentified slot borrows from the identified other slot of the same device: same
     /// page size (4096) and the same 256 MiB Kernel window arithmetic, evaluated with this slot's own ramdisks.
-    /// Null when the other slot is not identified either, or is this slot.
+    /// Null when the other slot is not identified either, is this slot, or holds only a reviewed-ABL budget.
     /// </summary>
     private static InternalSlotLoaderBudget? ComputePeerSlotLoaderBudget(
         string slot,
@@ -1025,7 +1025,10 @@ public static class InternalSlotMaterialReader
         InternalSlotLoaderBudget peerBudget,
         string? peerSlot)
     {
+        // A reviewed-ABL budget rests on that slot's own xbl_config declaring the Kernel region; another slot's
+        // xbl_config has to qualify by itself (it may declare a smaller region), so that budget is never lent.
         if (!peerBudget.KnownLoaderMatch
+            || string.Equals(peerBudget.Profile, ReviewedAblProfile, StringComparison.Ordinal)
             || pageSize != KnownPage
             || peerSlot is not ("a" or "b")
             || string.Equals(peerSlot, slot, StringComparison.Ordinal))

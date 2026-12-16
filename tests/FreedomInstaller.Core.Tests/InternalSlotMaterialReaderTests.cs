@@ -1621,6 +1621,24 @@ public sealed class InternalSlotMaterialReaderTests
     private const string UnlistedXblSha =
         "29c8f726eef485b5c409bf79f2fe542cdbaa4c74afdb7dc30c0e4a56264701dd";
 
+    [Fact]
+    public async Task Reviewed_abl_budget_is_not_lent_to_the_other_slot()
+    {
+        // Slot a qualifies through its own xbl_config; slot b's xbl_config is not checked by that, so slot b
+        // keeps the conservative policy instead of borrowing a's window.
+        using var work = new WorkDir();
+        byte[] kernel = MakeArm64(320);
+        InternalSlotLoaderBudget? slotA = InvokeReviewedAblBudget(
+            Tb710fu279AblSha, 1048576, BuildKernelRegionXbl(0xA8000000UL, 0x10000000UL), 4096, 10633132);
+        Assert.NotNull(slotA);
+        Assert.True(slotA!.KnownLoaderMatch);
+        Assert.Equal(ReviewedAblProfile, slotA.Profile);
+
+        InternalSlotMaterial material = await ResolveWithPeerAsync(work, kernel, "b", slotA, "a");
+        Assert.False(material.LoaderBudget.KnownLoaderMatch);
+        Assert.Equal(134217728L, material.LoaderBudget.MaxRawBytes);
+    }
+
     [Theory]
     [InlineData(Tb710fu279AblSha)]
     [InlineData(Tb710fu495AblSha)]
