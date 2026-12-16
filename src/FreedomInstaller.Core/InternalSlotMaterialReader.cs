@@ -2,6 +2,7 @@ using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Security.Cryptography;
@@ -197,6 +198,28 @@ public static class InternalSlotMaterialReader
     };
     private const int KnownPage = 4096;
     private const int KnownV4Headers = 3;
+
+    private const string ReviewedAblProfile = "reviewed-abl-xbl-config-kernel-region-derived";
+
+    /// <summary>
+    /// A reviewed ABL (whole-partition sha256 + length) and the Kernel region its reviewed xbl_config declares:
+    /// the FDT label property as that platform spells it and the region base (the size is always 0x10000000).
+    /// </summary>
+    private sealed record ReviewedAblKernelRegion(
+        string AblSha256, long AblBytes, string LabelProperty, ulong KernelBase, string Name);
+
+    // Vendors ship new xbl_config builds (OTA, newer factory images) without touching what the window arithmetic
+    // depends on. For an ABL listed here, the slot's xbl_config is accepted by structure: exactly one memory node
+    // labelled Kernel at the listed base, 0x10000000 bytes. Only ABLs whose reviewed xbl_config captures were
+    // checked against the same structure belong here.
+    //  - TB710FU: the AOSP-capable CN 279 loader (PinnedAospAbl.Tb710fu; the loader a locked install writes) and
+    //    Lenovo's stock ZUXOS 1.5.04.495 loader. Both reviewed xbl_config builds (Tb710fuXblSha256) carry one
+    //    memory@A8000000 node with MemLabel = "Kernel" and reg 0x10000000.
+    private static readonly ReviewedAblKernelRegion[] ReviewedAblKernelRegions =
+    {
+        new(Tb710fuAblSha256[0], Tb710fuAblBytes, "MemLabel", 0xA8000000UL, "TB710FU CN ZUI 17.0.04.279 ABL"),
+        new(Tb710fuAblSha256[1], Tb710fuAblBytes, "MemLabel", 0xA8000000UL, "TB710FU stock ZUXOS 1.5.04.495 ABL"),
+    };
 
     private static readonly byte[] GzipMagic = { 0x1F, 0x8B };
     private static readonly byte[] Arm64Magic = { (byte)'A', (byte)'R', (byte)'M', 0x64 };
@@ -420,6 +443,19 @@ public static class InternalSlotMaterialReader
                 vendor.RamdiskSize,
                 init.RamdiskSize,
                 KnownV4Headers);
+
+            // A reviewed ABL with an xbl_config build no hash list knows (a newer factory image or OTA, on one
+            // slot or both): the ABL is pinned by hash, and the slot's own xbl_config must declare the Kernel region
+            // that ABL's reviewed xbl_config declares.
+            if (!budget.KnownLoaderMatch)
+            {
+                budget = TryComputeReviewedAblBudget(
+                    ablSha, abl.Length,
+                    xblSha, xblBytes,
+                    vendor.PageSize,
+                    current.RamdiskSize + vendor.RamdiskSize + init.RamdiskSize,
+                    token) ?? budget;
+            }
 
             // The exact-pair fast path above is hash pinned. Only when it declines, and only on the
             // reviewed page size, may the structural recognizer promote the same-slot pair. The three
@@ -917,6 +953,62 @@ public static class InternalSlotMaterialReader
             false,
             "unrecognized loader identity: conservative 128 MiB policy, not a measured hardware limit",
             "max_raw_bytes = 134217728 (conservative fallback)");
+    }
+
+    /// <summary>
+    /// The window budget for a slot whose ABL is a reviewed loader (<see cref="ReviewedAblKernelRegions"/>), whatever
+    /// build its xbl_config is, as long as that xbl_config declares the same Kernel region the reviewed one does.
+    /// Null when any of the facts differ; the caller then keeps its conservative budget.
+    /// </summary>
+    private static InternalSlotLoaderBudget? TryComputeReviewedAblBudget(
+        string ablSha256, long ablBytes,
+        string xblSha256, byte[] xblBytes,
+        int pageSize,
+        long total,
+        CancellationToken token)
+    {
+        if (pageSize != KnownPage)
+        {
+            return null;
+        }
+
+        ReviewedAblKernelRegion? reviewed = null;
+        foreach (ReviewedAblKernelRegion entry in ReviewedAblKernelRegions)
+        {
+            if (string.Equals(ablSha256, entry.AblSha256, StringComparison.OrdinalIgnoreCase)
+                && ablBytes == entry.AblBytes)
+            {
+                reviewed = entry;
+                break;
+            }
+        }
+
+        if (reviewed is null
+            || !InternalSlotLoaderStructure.TryMatchKernelRegion(
+                xblBytes, reviewed.LabelProperty, token, out ulong kernelBase)
+            || kernelBase != reviewed.KernelBase)
+        {
+            return null;
+        }
+
+        long aligned = AlignUp(total, LoaderAlign);
+        long room = LoaderWindow - LoaderHeadReserve - aligned - LoaderGuard - LoaderTailReserve;
+        if (room <= 0)
+        {
+            throw Reject("loader_budget", $"non-positive raw room {room}");
+        }
+
+        string region = "memory@" + reviewed.KernelBase.ToString("X", CultureInfo.InvariantCulture);
+        return new InternalSlotLoaderBudget(
+            ReviewedAblProfile,
+            room,
+            true,
+            "identified the reviewed " + reviewed.Name + " by full sha256+length, page 4096, three validated v4 headers; "
+                + "the slot's xbl_config (sha256 " + xblSha256 + ", " + xblBytes.LongLength + " bytes) is not a reviewed "
+                + "build but declares exactly one memory node " + region + " with " + reviewed.LabelProperty
+                + " = Kernel and reg size 0x10000000, the Kernel region of the ABL's reviewed xbl_config, so the same "
+                + "256 MiB window arithmetic is assumed",
+            $"max_raw_bytes = 268435456 - 524288 - align_up({total}, 4096) - 8192 - 2097152");
     }
 
     /// <summary>

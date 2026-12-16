@@ -621,8 +621,39 @@ internal static partial class InternalSlotLoaderStructure
         return entryMatches == 1;
     }
 
-    private static bool ContainerTryMatchKernelRegion(byte[] xbl, CancellationToken token)
+    private static bool ContainerTryMatchKernelRegion(byte[] xbl, CancellationToken token) =>
+        ContainerTryMatchKernelRegion(xbl, ContainerLabelProperty, token, out _);
+
+    /// <summary>
+    /// The xbl_config half of the loader check alone: the ELF carries exactly one FDT memory node whose
+    /// <paramref name="labelProperty"/> is <c>Kernel</c> and whose reg is 0x10000000 bytes, at one of the reviewed
+    /// node paths, and <paramref name="kernelBase"/> is that node's base. Used where the ABL identity is already
+    /// pinned by hash and only the slot's own xbl_config, whatever its build, decides the 256 MiB Kernel window.
+    /// The label property is spelled per platform (<c>mem-label</c> on TB322FC, <c>MemLabel</c> on SM8650).
+    /// </summary>
+    internal static bool TryMatchKernelRegion(
+        byte[] xbl, string labelProperty, CancellationToken token, out ulong kernelBase)
     {
+        kernelBase = 0;
+        if (xbl == null || string.IsNullOrEmpty(labelProperty))
+        {
+            return false;
+        }
+
+        token.ThrowIfCancellationRequested();
+        if (!ContainerTryMatchKernelRegion(xbl, labelProperty, token, out kernelBase))
+        {
+            kernelBase = 0;
+            return false;
+        }
+
+        return true;
+    }
+
+    private static bool ContainerTryMatchKernelRegion(
+        byte[] xbl, string labelProperty, CancellationToken token, out ulong kernelBase)
+    {
+        kernelBase = 0;
         if (xbl.Length < ContainerElf64HeaderSize)
         {
             return false;
@@ -701,7 +732,7 @@ internal static partial class InternalSlotLoaderStructure
                 continue;
             }
 
-            if (!ContainerTryParseFdt(xbl, (int)fileOffset, (int)fileSize, token, ref kernelNodes))
+            if (!ContainerTryParseFdt(xbl, (int)fileOffset, (int)fileSize, labelProperty, token, ref kernelNodes, ref kernelBase))
             {
                 return false;
             }
@@ -719,8 +750,10 @@ internal static partial class InternalSlotLoaderStructure
         byte[] blob,
         int start,
         int limit,
+        string labelProperty,
         CancellationToken token,
-        ref int kernelNodes)
+        ref int kernelNodes,
+        ref ulong kernelBase)
     {
         if (limit < ContainerFdtHeaderSize)
         {
@@ -809,8 +842,10 @@ internal static partial class InternalSlotLoaderStructure
             stringsOffset,
             stringsSize,
             stringsEnd,
+            labelProperty,
             token,
-            ref kernelNodes);
+            ref kernelNodes,
+            ref kernelBase);
     }
 
     private static bool ContainerTryParseFdtStructure(
@@ -821,8 +856,10 @@ internal static partial class InternalSlotLoaderStructure
         long stringsOffset,
         long stringsSize,
         long stringsEnd,
+        string labelProperty,
         CancellationToken token,
-        ref int kernelNodes)
+        ref int kernelNodes,
+        ref ulong kernelBase)
     {
         var frames = new List<ContainerFdtFrame>();
         var names = new List<string>();
@@ -920,6 +957,8 @@ internal static partial class InternalSlotLoaderStructure
                     {
                         return false;
                     }
+
+                    kernelBase = expectedBase;
                 }
 
                 frames.RemoveAt(frames.Count - 1);
@@ -977,7 +1016,7 @@ internal static partial class InternalSlotLoaderStructure
                     return false;
                 }
 
-                ContainerInspectProperty(blob, start + (int)dataStart, (int)valueLength, propertyName, frame);
+                ContainerInspectProperty(blob, start + (int)dataStart, (int)valueLength, propertyName, labelProperty, frame);
                 continue;
             }
 
@@ -1011,9 +1050,10 @@ internal static partial class InternalSlotLoaderStructure
         return rootSeen;
     }
 
-    private static void ContainerInspectProperty(byte[] blob, int offset, int length, string name, ContainerFdtFrame frame)
+    private static void ContainerInspectProperty(
+        byte[] blob, int offset, int length, string name, string labelProperty, ContainerFdtFrame frame)
     {
-        if (string.Equals(name, ContainerLabelProperty, StringComparison.Ordinal))
+        if (string.Equals(name, labelProperty, StringComparison.Ordinal))
         {
             frame.LabelKernel = ContainerEqualsAscii(blob, offset, length, ContainerKernelLabel);
             return;
