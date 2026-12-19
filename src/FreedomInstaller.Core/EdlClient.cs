@@ -546,7 +546,7 @@ public sealed partial class EdlClient
 
         // Real file length and SHA-256, not the size printed in the log; a truncated, oversized or missing
         // file fails here and leaves the session unproven.
-        VerifyReadFile(geometry, 0, 1, geometry.SectorSize, canonicalOutput, result);
+        VerifyReadFile(geometry, 0, 1, geometry.SectorSize, canonicalOutput, result, cancellationToken);
 
         // Everything above is validated before the session state changes.
         _geometryByLun[lun] = geometry;
@@ -736,7 +736,7 @@ public sealed partial class EdlClient
 
         EdlReadEvidence evidence = hashOnly
             ? new(geometry, startSector, sectorCount, string.Empty, byteCount, ReadSectorSha256(lines, byteCount), result)
-            : VerifyReadFile(geometry, startSector, sectorCount, byteCount, newOutputPath, result);
+            : VerifyReadFile(geometry, startSector, sectorCount, byteCount, newOutputPath, result, cancellationToken);
 
         // The end of the output phase is only reported once the readback length and SHA-256 exist.
         observation?.ReportPhase(EdlTransferPhase.CheckingOutput, byteCount);
@@ -2014,14 +2014,17 @@ public sealed partial class EdlClient
         long sectorCount,
         long expectedBytes,
         string outputPath,
-        ProcessResult result)
+        ProcessResult result,
+        CancellationToken cancellationToken)
     {
         if (!File.Exists(outputPath))
         {
             throw new IOException($"The read did not produce the expected output file '{outputPath}'.");
         }
 
-        using (FileStream flush = new(outputPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        using (FileStream flush = ReadbackFileRetry.Execute(
+                   () => new FileStream(outputPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None),
+                   cancellationToken))
         {
             if (flush.Length != expectedBytes)
             {
@@ -2032,7 +2035,9 @@ public sealed partial class EdlClient
             flush.Flush(flushToDisk: true);
         }
 
-        using FileStream verify = new(outputPath, FileMode.Open, FileAccess.Read, FileShare.None);
+        using FileStream verify = ReadbackFileRetry.Execute(
+            () => new FileStream(outputPath, FileMode.Open, FileAccess.Read, FileShare.None),
+            cancellationToken);
         if (verify.Length != expectedBytes)
         {
             throw new IOException(

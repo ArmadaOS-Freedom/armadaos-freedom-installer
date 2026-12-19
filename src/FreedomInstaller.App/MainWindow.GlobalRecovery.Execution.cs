@@ -948,9 +948,18 @@ public partial class MainWindow
     {
         _globalRestoreUncertain = true;
         _globalRestoreWriteAttempted = true;
+        UiMessage? unifiedFailure = result is null ? null : UiText.GlobalRestoreUnifiedVerificationFailure(result);
         AppendLocalizedLog(M(
-            "Dynamic.Global.Log.RestoreUncertain",
+            unifiedFailure is null
+                ? "Dynamic.Global.Log.RestoreUncertain"
+                : "Dynamic.Global.Log.RestoreWriteCompletedVerificationFailed",
             string.IsNullOrWhiteSpace(detail) ? M("Dynamic.Global.Error.Unknown") : detail!));
+        if (unifiedFailure is not null)
+        {
+            SetText(GlobalProgressStatusText, unifiedFailure);
+            return;
+        }
+
         if (result?.FailedStage is string stage)
         {
             UiMessage state = M(result.InitializationQueued switch

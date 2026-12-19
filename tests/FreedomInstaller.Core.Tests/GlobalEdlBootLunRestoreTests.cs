@@ -55,9 +55,10 @@ public sealed partial class GlobalEdlBackupRestoreTests
             entry!["role"]!.GetValue<string>() == plan.MiscRegion.Role && entry["offsetBytes"]!.GetValue<long>() == 0)!;
         Assert.Equal(Sha256Hex(archivedMisc), stagedMisc["archivedRawSha256"]!.GetValue<string>(), ignoreCase: true);
         Assert.Equal(Sha256Hex(neutralMisc), stagedMisc["rawSha256"]!.GetValue<string>(), ignoreCase: true);
-        Assert.Equal(Sha256Hex(neutralMisc), stagedMisc["readbackSha256"]!.GetValue<string>(), ignoreCase: true);
         if (reject || ignoreChange)
         {
+            Assert.Null(stagedMisc["readbackSha256"]);
+            Assert.False(result.AllWritesCompleted);
             Assert.False(result.Success);
             Assert.Equal("select-boot-lun", result.FailedStage);
             Assert.False(result.InitializationQueued);
@@ -74,6 +75,8 @@ public sealed partial class GlobalEdlBackupRestoreTests
             Assert.Equal(reports, journal["bootLunReadbackVerified"]!.GetValue<bool>());
             Assert.True(journal["initializationQueued"]!.GetValue<bool>());
             byte[] restored = device.SnapshotPartition("misc");
+            Assert.Equal(Sha256Hex(restored), stagedMisc["readbackSha256"]!.GetValue<string>(), ignoreCase: true);
+            Assert.True(result.AllWritesCompleted);
             Assert.StartsWith("boot-recovery\0", Encoding.ASCII.GetString(restored, 0, 32));
             Assert.StartsWith("recovery\n--wipe_data\n--reason=armada-global-restore\n\0", Encoding.ASCII.GetString(restored, 64, 768));
             Assert.Equal(neutralMisc[32..64], restored[32..64]);
@@ -123,6 +126,7 @@ public sealed partial class GlobalEdlBackupRestoreTests
 
         var result = await GlobalEdlRestore.ExecuteAsync(plan, plan.ConfirmationId);
         Assert.False(result.Success);
+        Assert.True(result.AllWritesCompleted);
         Assert.Equal("initialize-android", result.FailedStage);
         Assert.True(result.BootLunReadbackVerified);
         Assert.Null(result.InitializationQueued);

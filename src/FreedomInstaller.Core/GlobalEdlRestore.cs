@@ -299,6 +299,9 @@ public sealed record GlobalEdlRestoreResult(
 
     public string? FailedStage { get; init; }
 
+    /// <summary>True only after every ordinary partition, GPT and the final BCB write was acknowledged.</summary>
+    public bool AllWritesCompleted { get; init; }
+
     /// <summary>Null if a new BCB write was attempted but not verified by readback.</summary>
     public bool? InitializationQueued { get; init; }
 }
@@ -308,9 +311,10 @@ public sealed record GlobalEdlRestoreResult(
 /// ordinary partition except <c>userdata</c>.
 /// <para>
 /// Restore never trusts the current partition table. Geometry and identity are proven by bounded raw probes,
-/// the ordinary partitions are replayed from the verified backup, both GPT fragments of every LUN are written
-/// last within their LUN and proven by re-decoding the readback, and a fresh BCB unit is written dead last so
-/// the user's own reboot enters Recovery and initializes Android. Nothing here reads or writes
+/// every ordinary partition and both GPT fragments of every LUN are written before any content readback,
+/// and a fresh BCB unit is written dead last. Only then are the ordinary chunks, GPT pairs and BCB read back
+/// and verified in that order. The user's own reboot then enters Recovery and initializes Android.
+/// Nothing here reads or writes
 /// <c>userdata</c>, performs a reset, formats, repairs, retries or claims RPMB/eFuse recoverability.
 /// </para>
 /// </summary>
@@ -576,18 +580,19 @@ public static class GlobalEdlRestore
             long partitionTotal = partitions.Aggregate(0L, (sum, region) => checked(sum + region.RawBytes));
             long partitionBase = 0;
 
+            var partitionReadbacks = new List<PendingReadback>();
             foreach (GlobalEdlRestoreRegion region in partitions)
             {
                 token.ThrowIfCancellationRequested();
 
-                await WriteAndVerifyRegionAsync(
+                await WriteRegionAsync(
                         session,
                         region,
                         "write-partition",
                         "readback-partition",
                         partitionTotal,
                         partitionBase,
-                        null,
+                        partitionReadbacks,
                         token)
                     .ConfigureAwait(false);
 
@@ -599,6 +604,7 @@ public static class GlobalEdlRestore
                 .Aggregate(0L, (sum, region) => checked(sum + region.RawBytes));
             long gptBase = 0;
 
+            var gptReadbacks = new List<PendingGptPair>();
             for (int lun = 0; lun < 6; lun++)
             {
                 token.ThrowIfCancellationRequested();
@@ -607,46 +613,40 @@ public static class GlobalEdlRestore
                 GlobalEdlRestoreRegion backupRegion = RequireGptRegion(plan.Regions, lun, GptBackupKind);
                 GlobalEdlRestoreRegion primaryRegion = RequireGptRegion(plan.Regions, lun, GptPrimaryKind);
 
-                var backupReadbacks = new List<RetainedReadback>();
-                var primaryReadbacks = new List<RetainedReadback>();
+                var backupPending = new List<PendingReadback>();
+                var primaryPending = new List<PendingReadback>();
 
-                await WriteAndVerifyRegionAsync(
+                await WriteRegionAsync(
                         session,
                         backupRegion,
                         "write-gpt",
                         "readback-gpt",
                         gptTotal,
                         gptBase,
-                        backupReadbacks,
+                        backupPending,
                         token)
                     .ConfigureAwait(false);
 
                 gptBase = checked(gptBase + backupRegion.RawBytes);
 
-                await WriteAndVerifyRegionAsync(
+                await WriteRegionAsync(
                         session,
                         primaryRegion,
                         "write-gpt",
                         "readback-gpt",
                         gptTotal,
                         gptBase,
-                        primaryReadbacks,
+                        primaryPending,
                         token)
                     .ConfigureAwait(false);
 
                 gptBase = checked(gptBase + primaryRegion.RawBytes);
-
-                ProveGptPair(lun, geometry, plan.GptExpectations[lun], backupReadbacks, primaryReadbacks);
-
-                DeleteRetained(backupReadbacks);
-                DeleteRetained(primaryReadbacks);
-            }
-
-            // The staged misc partition has neutral command/recovery fields until UFS selection succeeds.
-            if (!session.Verified.Contains(plan.MiscRegion.Role, StringComparer.Ordinal))
-            {
-                throw new InvalidOperationException(
-                    "The staged misc partition was not verified, so the BCB patch is not written.");
+                gptReadbacks.Add(new PendingGptPair(
+                    lun,
+                    geometry,
+                    plan.GptExpectations[lun],
+                    backupPending,
+                    primaryPending));
             }
 
             token.ThrowIfCancellationRequested();
@@ -667,7 +667,31 @@ public static class GlobalEdlRestore
             SaveJournal(plan.JournalPath, session.Journal);
             GlobalEdlBackup.Report(progress, bootUnit.ReadbackVerified ? "boot-lun-verified" : "boot-lun-accepted",
                 null, plan.TargetBootLun, 1, 1);
-            await WriteAndVerifyBcbAsync(session, token).ConfigureAwait(false);
+            PendingBcbReadback bcbReadback = await WriteBcbAsync(session, token).ConfigureAwait(false);
+
+            // Content verification starts only after every ordinary partition, GPT and BCB write has finished.
+            await VerifyPendingReadbacksAsync(session, partitionReadbacks, null, token).ConfigureAwait(false);
+
+            if (!session.Verified.Contains(plan.MiscRegion.Role, StringComparer.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    "The staged misc partition was not verified, so the BCB readback cannot be accepted.");
+            }
+
+            foreach (PendingGptPair pair in gptReadbacks)
+            {
+                token.ThrowIfCancellationRequested();
+
+                var backupReadbacks = new List<RetainedReadback>();
+                var primaryReadbacks = new List<RetainedReadback>();
+                await VerifyPendingReadbacksAsync(session, pair.Backup, backupReadbacks, token).ConfigureAwait(false);
+                await VerifyPendingReadbacksAsync(session, pair.Primary, primaryReadbacks, token).ConfigureAwait(false);
+                ProveGptPair(pair.Lun, pair.Geometry, pair.Expectation, backupReadbacks, primaryReadbacks);
+                DeleteRetained(backupReadbacks);
+                DeleteRetained(primaryReadbacks);
+            }
+
+            await VerifyBcbReadbackAsync(session, bcbReadback, token).ConfigureAwait(false);
 
             session.Journal.State = "complete";
             session.Journal.Stage = "completed";
@@ -689,6 +713,7 @@ public static class GlobalEdlRestore
                 plan.EvidenceDirectory)
             {
                 BootLunReadbackVerified = bootUnit.ReadbackVerified,
+                AllWritesCompleted = session.Journal.AllWritesCompleted,
                 InitializationQueued = true,
             };
         }
@@ -726,6 +751,7 @@ public static class GlobalEdlRestore
             {
                 FailedStage = session.Stage,
                 BootLunReadbackVerified = session.Journal.BootLunReadbackVerified,
+                AllWritesCompleted = session.Journal.AllWritesCompleted,
                 InitializationQueued = session.Journal.InitializationQueued,
             };
         }
@@ -1358,14 +1384,14 @@ public static class GlobalEdlRestore
         return true;
     }
 
-    private static async Task WriteAndVerifyRegionAsync(
+    private static async Task WriteRegionAsync(
         RestoreSession session,
         GlobalEdlRestoreRegion region,
         string writeStage,
         string readbackStage,
         long stageTotal,
         long stageBase,
-        List<RetainedReadback>? retained,
+        List<PendingReadback> pending,
         CancellationToken token)
     {
         GlobalEdlRestorePlan plan = session.Plan;
@@ -1437,7 +1463,7 @@ public static class GlobalEdlRestore
             if (region.Role == plan.MiscRegion.Role && chunk.OffsetBytes == 0)
             {
                 // A captured BCB may already request a wipe. Restore unrelated misc bytes now and
-                // issue only this restore's prepared request, after all readbacks and boot selection.
+                // issue only this restore's prepared request after all writes and boot selection.
                 byte[] prefix = ReadPrefix(rawPath, BcbRecoveryOffset + BcbRecoveryBytes);
                 if (ClearPendingBcbRequest(prefix))
                 {
@@ -1498,64 +1524,123 @@ public static class GlobalEdlRestore
             session.Journal.UpdatedUtc = DateTimeOffset.UtcNow;
             SaveJournal(plan.JournalPath, session.Journal);
 
-            // From here the readback is the failing operation if anything goes wrong.
-            session.Stage = readbackStage;
-
-            EdlReadEvidence readEvidence = await plan.Client
-                .ReadForRestoreAsync(
-                    region.Lun,
-                    startSector,
-                    sectorCount,
-                    readbackPath,
-                    new TransferObserver(plan.LogsDirectory, readbackStage, region.Role, region.Lun, chunkBase, stageTotal, session.Progress),
-                    BuildLogPrefix(plan.LogsDirectory, region.Role + suffix + "-read"),
-                    plan.Identity.BusSerialHex,
-                    token)
-                .ConfigureAwait(false);
-
-            RequireReadEvidence(
-                readEvidence,
-                readbackPath,
+            string expectedReadbackSha = region.Role == plan.MiscRegion.Role && chunk.OffsetBytes == 0
+                ? ComputeBcbPatchedFileSha256(rawPath, plan.BcbUnit)
+                : writeSha;
+            pending.Add(new PendingReadback(
                 region,
+                chunk,
+                entry,
+                readbackPath,
+                expectedReadbackSha,
                 startSector,
                 sectorCount,
-                chunk.RawBytes,
-                writeSha);
-
-            string reopened = ComputeFileSha256(readbackPath);
-            if (!string.Equals(reopened, writeSha, StringComparison.OrdinalIgnoreCase))
-            {
-                throw new InvalidDataException(
-                    $"The readback of '{region.Role}' does not hash to the written bytes.");
-            }
-
-            entry.Phase = "verified";
-            entry.ReadbackSha256 = reopened;
-            session.Journal.UpdatedUtc = DateTimeOffset.UtcNow;
-            SaveJournal(plan.JournalPath, session.Journal);
-
+                chunkBase,
+                stageBase,
+                stageTotal,
+                readbackStage,
+                suffix));
             DeleteQuietly(rawPath);
-
-            if (retained is null)
-            {
-                DeleteQuietly(readbackPath);
-            }
-            else
-            {
-                retained.Add(new RetainedReadback(chunk, readbackPath));
-            }
-        }
-
-        if (!session.Verified.Contains(region.Role, StringComparer.Ordinal))
-        {
-            session.Verified.Add(region.Role);
         }
 
         GlobalEdlBackup.Report(
-            session.Progress, readbackStage, region.Role, region.Lun, checked(stageBase + region.RawBytes), stageTotal);
+            session.Progress, writeStage, region.Role, region.Lun, checked(stageBase + region.RawBytes), stageTotal);
     }
 
-    private static async Task WriteAndVerifyBcbAsync(
+    private static async Task VerifyPendingReadbacksAsync(
+        RestoreSession session,
+        IReadOnlyList<PendingReadback> pending,
+        List<RetainedReadback>? retained,
+        CancellationToken token)
+    {
+        GlobalEdlRestorePlan plan = session.Plan;
+
+        foreach (IGrouping<GlobalEdlRestoreRegion, PendingReadback> group in pending.GroupBy(item => item.Region))
+        {
+            GlobalEdlRestoreRegion region = group.Key;
+
+            foreach (PendingReadback item in group)
+            {
+                token.ThrowIfCancellationRequested();
+                plan.ThrowIfDisposed();
+                plan.Backup.ThrowIfDisposed();
+
+                session.Stage = item.ReadbackStage;
+                session.Role = region.Role;
+                session.Lun = region.Lun;
+                session.Journal.Stage = item.ReadbackStage;
+                session.Journal.Role = region.Role;
+                session.Journal.Lun = region.Lun;
+                session.Journal.UpdatedUtc = DateTimeOffset.UtcNow;
+                SaveJournal(plan.JournalPath, session.Journal);
+
+                EdlReadEvidence readEvidence = await plan.Client
+                    .ReadForRestoreAsync(
+                        region.Lun,
+                        item.StartSector,
+                        item.SectorCount,
+                        item.ReadbackPath,
+                        new TransferObserver(
+                            plan.LogsDirectory,
+                            item.ReadbackStage,
+                            region.Role,
+                            region.Lun,
+                            item.ChunkBase,
+                            item.StageTotal,
+                            session.Progress),
+                        BuildLogPrefix(plan.LogsDirectory, region.Role + item.Suffix + "-read"),
+                        plan.Identity.BusSerialHex,
+                        token)
+                    .ConfigureAwait(false);
+
+                RequireReadEvidence(
+                    readEvidence,
+                    item.ReadbackPath,
+                    region,
+                    item.StartSector,
+                    item.SectorCount,
+                    item.Chunk.RawBytes,
+                    item.ExpectedSha);
+
+                string reopened = ReadbackFileRetry.Execute(() => ComputeFileSha256(item.ReadbackPath), token);
+                if (!string.Equals(reopened, item.ExpectedSha, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidDataException(
+                        $"The readback of '{region.Role}' does not hash to the written bytes.");
+                }
+
+                item.Entry.Phase = "verified";
+                item.Entry.ReadbackSha256 = reopened;
+                session.Journal.UpdatedUtc = DateTimeOffset.UtcNow;
+                SaveJournal(plan.JournalPath, session.Journal);
+
+                if (retained is null)
+                {
+                    DeleteQuietly(item.ReadbackPath);
+                }
+                else
+                {
+                    retained.Add(new RetainedReadback(item.Chunk, item.ReadbackPath));
+                }
+            }
+
+            if (!session.Verified.Contains(region.Role, StringComparer.Ordinal))
+            {
+                session.Verified.Add(region.Role);
+            }
+
+            PendingReadback first = group.First();
+            GlobalEdlBackup.Report(
+                session.Progress,
+                first.ReadbackStage,
+                region.Role,
+                region.Lun,
+                checked(first.StageBase + region.RawBytes),
+                first.StageTotal);
+        }
+    }
+
+    private static async Task<PendingBcbReadback> WriteBcbAsync(
         RestoreSession session,
         CancellationToken token)
     {
@@ -1639,6 +1724,26 @@ public static class GlobalEdlRestore
         RequireBcbWriteEvidence(writeEvidence, misc, sectorCount, overlay.Length, plan.BcbOverlaySha256);
 
         entry.Phase = "acknowledged";
+        session.Journal.AllWritesCompleted = true;
+        session.Journal.UpdatedUtc = DateTimeOffset.UtcNow;
+        SaveJournal(plan.JournalPath, session.Journal);
+        return new PendingBcbReadback(entry, readbackPath, sectorCount, overlay.Length);
+    }
+
+    private static async Task VerifyBcbReadbackAsync(
+        RestoreSession session,
+        PendingBcbReadback pending,
+        CancellationToken token)
+    {
+        GlobalEdlRestorePlan plan = session.Plan;
+        GlobalEdlRestoreRegion misc = plan.MiscRegion;
+
+        session.Stage = "initialize-android";
+        session.Role = BcbRole;
+        session.Lun = 0;
+        session.Journal.Stage = session.Stage;
+        session.Journal.Role = BcbRole;
+        session.Journal.Lun = 0;
         session.Journal.UpdatedUtc = DateTimeOffset.UtcNow;
         SaveJournal(plan.JournalPath, session.Journal);
 
@@ -1646,10 +1751,10 @@ public static class GlobalEdlRestore
             .ReadForRestoreAsync(
                 0,
                 misc.StartSector,
-                sectorCount,
-                readbackPath,
+                pending.SectorCount,
+                pending.ReadbackPath,
                 new TransferObserver(
-                    plan.LogsDirectory, "initialize-android", BcbRole, 0, 0, overlay.Length, session.Progress),
+                    plan.LogsDirectory, "initialize-android", BcbRole, 0, 0, pending.OverlayLength, session.Progress),
                 BuildLogPrefix(plan.LogsDirectory, "bcb-read"),
                 plan.Identity.BusSerialHex,
                 token)
@@ -1659,30 +1764,30 @@ public static class GlobalEdlRestore
             readEvidence.Geometry.Lun != 0 ||
             readEvidence.Geometry.SectorSize != misc.SectorSize ||
             readEvidence.StartSector != misc.StartSector ||
-            readEvidence.SectorCount != sectorCount ||
-            readEvidence.Length != overlay.Length ||
+            readEvidence.SectorCount != pending.SectorCount ||
+            readEvidence.Length != pending.OverlayLength ||
             !string.Equals(readEvidence.Sha256, plan.BcbOverlaySha256, StringComparison.OrdinalIgnoreCase) ||
             !string.Equals(
                 Path.GetFullPath(readEvidence.FilePath),
-                Path.GetFullPath(readbackPath),
+                Path.GetFullPath(pending.ReadbackPath),
                 StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidDataException("The BCB readback evidence does not describe the written unit.");
         }
 
-        string reopened = ComputeFileSha256(readbackPath);
+        string reopened = ReadbackFileRetry.Execute(() => ComputeFileSha256(pending.ReadbackPath), token);
         if (!string.Equals(reopened, plan.BcbOverlaySha256, StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidDataException("The BCB readback does not hash to the prepared unit.");
         }
 
-        entry.Phase = "verified";
-        entry.ReadbackSha256 = reopened;
+        pending.Entry.Phase = "verified";
+        pending.Entry.ReadbackSha256 = reopened;
         session.Journal.InitializationQueued = true;
         session.Journal.UpdatedUtc = DateTimeOffset.UtcNow;
         SaveJournal(plan.JournalPath, session.Journal);
 
-        DeleteQuietly(readbackPath);
+        DeleteQuietly(pending.ReadbackPath);
 
         if (!session.Verified.Contains(BcbRole, StringComparer.Ordinal))
         {
@@ -1690,7 +1795,7 @@ public static class GlobalEdlRestore
         }
 
         GlobalEdlBackup.Report(
-            session.Progress, "initialize-android", BcbRole, 0, overlay.Length, overlay.Length);
+            session.Progress, "initialize-android", BcbRole, 0, pending.OverlayLength, pending.OverlayLength);
     }
 
     private static void RequireWriteEvidence(
@@ -1898,6 +2003,28 @@ public static class GlobalEdlRestore
 
 
 
+    private static string ComputeBcbPatchedFileSha256(string path, byte[] patch)
+    {
+        using FileStream stream = new(
+            path, FileMode.Open, FileAccess.Read, FileShare.Read, CopyBufferBytes, FileOptions.SequentialScan);
+        if (patch.Length > stream.Length)
+        {
+            throw new InvalidDataException("The BCB overlay does not fit inside the first misc chunk.");
+        }
+
+        using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        hash.AppendData(patch);
+        stream.Position = patch.Length;
+        byte[] buffer = new byte[CopyBufferBytes];
+        int read;
+        while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            hash.AppendData(buffer, 0, read);
+        }
+
+        return Convert.ToHexString(hash.GetHashAndReset());
+    }
+
     private static string ComputeFileSha256(string path)
     {
         using FileStream stream = new(
@@ -1984,6 +2111,33 @@ public static class GlobalEdlRestore
         }
     }
 
+    private sealed record PendingReadback(
+        GlobalEdlRestoreRegion Region,
+        GlobalEdlRestoreChunk Chunk,
+        GlobalEdlRestoreJournalEntry Entry,
+        string ReadbackPath,
+        string ExpectedSha,
+        long StartSector,
+        long SectorCount,
+        long ChunkBase,
+        long StageBase,
+        long StageTotal,
+        string ReadbackStage,
+        string Suffix);
+
+    private sealed record PendingGptPair(
+        int Lun,
+        GlobalEdlRestoreLunGeometry Geometry,
+        GlobalEdlRestoreGptExpectation Expectation,
+        List<PendingReadback> Backup,
+        List<PendingReadback> Primary);
+
+    private sealed record PendingBcbReadback(
+        GlobalEdlRestoreJournalEntry Entry,
+        string ReadbackPath,
+        long SectorCount,
+        long OverlayLength);
+
     private sealed class RetainedReadback
     {
         internal RetainedReadback(GlobalEdlRestoreChunk chunk, string path)
@@ -2037,6 +2191,8 @@ public static class GlobalEdlRestore
         public int? Lun { get; set; }
 
         public bool AnyWriteStarted { get; set; }
+
+        public bool AllWritesCompleted { get; set; }
 
         public string TargetSlot { get; set; } = string.Empty;
 
