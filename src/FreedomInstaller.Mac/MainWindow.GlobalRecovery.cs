@@ -1306,7 +1306,19 @@ public partial class MainWindow
         _globalRestoreUncertain = true;
         _globalRestoreWriteAttempted = true;
         object text = string.IsNullOrWhiteSpace(detail) ? M("Dynamic.Global.Error.Unknown") : detail!;
-        AppendGlobalLog(M("Dynamic.Global.Log.RestoreUncertain", text));
+        UiMessage? unifiedFailure = result is null ? null : UiText.GlobalRestoreUnifiedVerificationFailure(result);
+        AppendGlobalLog(M(
+            unifiedFailure is null
+                ? "Dynamic.Global.Log.RestoreUncertain"
+                : "Dynamic.Global.Log.RestoreWriteCompletedVerificationFailed",
+            text));
+        if (unifiedFailure is not null)
+        {
+            SetText(GlobalProgressStatusText, unifiedFailure);
+            SetText(GlobalConnectionText, "Dynamic.Global.Connection.Unverified");
+            return;
+        }
+
         if (result?.FailedStage is string stage)
         {
             UiMessage state = M(result.InitializationQueued switch

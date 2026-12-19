@@ -90,6 +90,78 @@ public sealed partial class GlobalEdlBackupRestoreTests
         Assert.Contains(english, text.FormatForDisplay(message));
     }
 
+    [Theory]
+    [InlineData("readback-partition")]
+    [InlineData("readback-gpt")]
+    [InlineData("initialize-android")]
+    public void Unified_readback_failure_explains_all_writes_completed_in_both_languages(string stage)
+    {
+        var result = new GlobalEdlRestoreResult(
+            false,
+            true,
+            Array.Empty<string>(),
+            "readback verification failed",
+            "records")
+        {
+            AllWritesCompleted = true,
+            FailedStage = stage,
+            InitializationQueued = null,
+        };
+
+        UiMessage? message = UiText.GlobalRestoreUnifiedVerificationFailure(result);
+
+        Assert.NotNull(message);
+        var text = new UiText(UiText.ChineseLanguage);
+        string chinese = text.FormatForDisplay(message);
+        Assert.Contains("全部写入平板", chinese);
+        Assert.Contains("统一回读校验失败", chinese);
+        Assert.Contains("尚未", chinese);
+        Assert.Contains("重启", chinese);
+        Assert.Contains("双系统可能仍然存在", chinese);
+        text.SetLanguage(UiText.EnglishLanguage);
+        string english = text.FormatForDisplay(message);
+        Assert.Contains("written to the tablet", english, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("unified readback verification failed", english, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("not rebooted", english, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("dual-boot", english, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Write_stage_failure_does_not_use_the_all_writes_completed_message()
+    {
+        var result = new GlobalEdlRestoreResult(
+            false,
+            true,
+            Array.Empty<string>(),
+            "write failed",
+            "records")
+        {
+            AllWritesCompleted = false,
+            FailedStage = "write-partition",
+            InitializationQueued = false,
+        };
+
+        Assert.Null(UiText.GlobalRestoreUnifiedVerificationFailure(result));
+    }
+
+    [Fact]
+    public void Completion_bookkeeping_failure_is_not_mislabeled_as_readback_failure()
+    {
+        var result = new GlobalEdlRestoreResult(
+            false,
+            true,
+            Array.Empty<string>(),
+            "journal write failed",
+            "records")
+        {
+            AllWritesCompleted = true,
+            FailedStage = "completed",
+            InitializationQueued = true,
+        };
+
+        Assert.Null(UiText.GlobalRestoreUnifiedVerificationFailure(result));
+    }
+
     private static void CheckRestoreFailureText(Exception error, string chinese, string english)
     {
         var status = new UiMessage("Dynamic.Global.Status.RestorePrepareFailed", error);

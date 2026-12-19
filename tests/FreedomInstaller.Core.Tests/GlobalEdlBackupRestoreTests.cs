@@ -388,10 +388,13 @@ public sealed partial class GlobalEdlBackupRestoreTests :
             .Where(f => new FileInfo(f).Length > 0));
         JsonObject journal = ReadManifest(Path.Combine(result.EvidenceDirectory, "journal.json"));
         Assert.Equal("failed", journal["state"]?.GetValue<string>());
-        JsonObject entry = Assert.Single(journal["entries"]!.AsArray().OfType<JsonObject>());
-        Assert.Equal("acknowledged", entry["phase"]?.GetValue<string>());
-        Assert.Null(entry["readbackSha256"]);
-        Assert.Single(runner.Writes);
+        Assert.True(result.AllWritesCompleted);
+        Assert.Equal("readback-partition", result.FailedStage);
+        var entries = journal["entries"]!.AsArray().OfType<JsonObject>().ToArray();
+        Assert.Equal(ExpectedWriteCount(plan), entries.Length);
+        Assert.All(entries, entry => Assert.Equal("acknowledged", entry["phase"]?.GetValue<string>()));
+        Assert.All(entries, entry => Assert.Null(entry["readbackSha256"]));
+        Assert.Equal(ExpectedWriteCount(plan), runner.Writes.Count);
         Assert.Equal(0, runner.ResetCount);
     }
 

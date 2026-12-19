@@ -26,4 +26,17 @@ internal sealed partial class UiText
             return new("Dynamic.Global.Error.ReadbackMismatch");
         return null;
     }
+
+    internal static UiMessage? GlobalRestoreUnifiedVerificationFailure(GlobalEdlRestoreResult result)
+    {
+        if (!result.AllWritesCompleted)
+            return null;
+
+        return result.FailedStage switch
+        {
+            "readback-partition" or "readback-gpt" or "initialize-android" =>
+                new UiMessage("Dynamic.Global.Restore.WriteCompletedVerificationFailed"),
+            _ => null,
+        };
+    }
 }
