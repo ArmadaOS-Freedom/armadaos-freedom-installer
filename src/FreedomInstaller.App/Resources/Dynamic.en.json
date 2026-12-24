@@ -1471,7 +1471,7 @@
   "Dynamic.OfflineUpdate.LogRecoverySaved": "Saved and verified local recovery data: {0}.",
   "Dynamic.OfflineUpdate.LogRecoveryIgnored": "Kept but did not reuse the previous local recovery data (verification failed): {0}",
   "Dynamic.OfflineUpdate.LogRecoveryExportResumed": "Tablet already finished preparing; exporting recovery data only (session {0}) without preparing or uploading again.",
-  "Dynamic.OfflineUpdate.LogPoisonedConnectionReleased": "A request had already been sent when the cancel arrived, so the connection was released; the package and saved session records are kept. Reconnect to continue.",
+  "Dynamic.OfflineUpdate.LogPoisonedConnectionReleased": "The connection was released; the package and saved session records are kept. Reconnect to continue.",
   "Dynamic.OfflineUpdate.LogDamagedSessionRecord": "Damaged session record skipped and left unmodified: {0} ({1})",
   "Dynamic.OfflineUpdate.StateDamagedSessionRecord": "Found {0} unreadable session record(s); they were skipped and left unmodified ({1}: {2}). The remaining sessions and the package stay usable.",
   "Dynamic.OfflineUpdate.LogSavedSessionsUnavailable": "Saved upgrade sessions could not be read: {0}",

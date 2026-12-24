@@ -16,6 +16,20 @@ namespace FreedomInstaller.App
             return string.IsNullOrEmpty(value) ? null : value;
         }
 
+        internal static string? FailureDetail(JsonElement? receipt)
+        {
+            JsonElement root = receipt ?? default;
+            if (GetString(root, "error") is { } error)
+                return error;
+            if (GetString(root, "message") is { } message)
+                return message;
+
+            return root.ValueKind == JsonValueKind.Object &&
+                   root.TryGetProperty("result", out JsonElement result)
+                ? GetString(result, "error") ?? GetString(result, "message")
+                : null;
+        }
+
         internal static bool HasBlockingFlags(JsonElement? receipt)
         {
             if (!receipt.HasValue || receipt.Value.ValueKind != JsonValueKind.Object)

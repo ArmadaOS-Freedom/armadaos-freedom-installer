@@ -1486,8 +1486,7 @@ public partial class MainWindow
             // The tablet's own failure result is kept as the receipt so the
             // operator can read it; only a separately confirmed replacement
             // begin may follow.
-            string detail = GetJsonString(receipt, "error") ??
-                GetJsonString(receipt, "message") ?? string.Empty;
+            string detail = OfflineUpdateUiState.FailureDetail(receipt) ?? string.Empty;
             ClearOfflineActionEligibility();
             SetText(OfflineStateText, "Dynamic.OfflineUpdate.StateFailed", detail);
             AppendOfflineLog("Dynamic.OfflineUpdate.LogError", detail);
@@ -1675,7 +1674,7 @@ public partial class MainWindow
             case "failed":
                 ClearOfflineActionEligibility();
                 SetText(OfflineStateText, "Dynamic.OfflineUpdate.StateFailed",
-                    GetJsonString(receipt, "error") ?? string.Empty);
+                    OfflineUpdateUiState.FailureDetail(receipt) ?? string.Empty);
                 break;
             default:
                 SetText(OfflineStateText, "Dynamic.OfflineUpdate.StatePersistedResult",

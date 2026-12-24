@@ -30,6 +30,8 @@ namespace FreedomInstaller.App
         private readonly HashSet<string> _offlineDefaultCredentialRejected =
             new(StringComparer.OrdinalIgnoreCase);
         private IOfflineUpdateConnection? _offlineSsh;
+        private Exception? _offlineLoggedSshError;
+        private string? _offlineLastSshError;
         private OfflineUpdateTransfer? _offlineTransfer;
         private ImportedUpdatePackage? _offlinePackage;
         private string? _offlineDescriptorSha256;
@@ -310,6 +312,7 @@ namespace FreedomInstaller.App
                 }
                 catch (OperationCanceledException)
                 {
+                    CaptureOfflineSshError();
                     ClearOfflineActionEligibility();
                     _offlineLastReceipt = null;
                     _offlineReceiptLive = false;
@@ -386,6 +389,7 @@ namespace FreedomInstaller.App
                     Interlocked.Increment(ref _offlineOperationGeneration);
                     _offlineUpgradeActive = false;
                     SetOfflineIndeterminateProgress(false);
+                    CaptureOfflineSshError();
                     // 失败的交换即使被记录后继续，也可能已让请求/响应流不可用。
                     // 因此每次操作结束都检查一次：只释放传输层，已导入的包和
                     // 持久化的会话记录都保留，操作员可以重连后继续同一会话。
@@ -1592,8 +1596,7 @@ namespace FreedomInstaller.App
                 // failure itself never enables prepare, execute or restart —
                 // only a separately confirmed replacement begin may follow, and
                 // only when the result proves a pre-write preparation failure.
-                string detail = GetJsonString(receipt, "error") ??
-                    GetJsonString(receipt, "message") ?? string.Empty;
+                string detail = OfflineUpdateUiState.FailureDetail(receipt) ?? string.Empty;
                 ClearOfflineActionEligibility();
                 SetText(OfflineUpgradePanel.StateText, "Dynamic.OfflineUpdate.StateFailed", detail);
                 AppendOfflineLog("Dynamic.OfflineUpdate.LogError", detail);
@@ -1793,7 +1796,7 @@ namespace FreedomInstaller.App
                 case "failed":
                     ClearOfflineActionEligibility();
                     SetText(OfflineUpgradePanel.StateText, "Dynamic.OfflineUpdate.StateFailed",
-                        GetJsonString(receipt, "error") ?? string.Empty);
+                        OfflineUpdateUiState.FailureDetail(receipt) ?? string.Empty);
                     break;
                 default:
                     SetText(OfflineUpgradePanel.StateText, "Dynamic.OfflineUpdate.StatePersistedResult",
@@ -2090,6 +2093,17 @@ namespace FreedomInstaller.App
                 _offlineTransfer = null;
                 AppendOfflineLog("Dynamic.OfflineUpdate.LogError", ex);
             }
+        }
+
+        private void CaptureOfflineSshError()
+        {
+            if (_offlineSsh?.BackgroundError is not { } error ||
+                ReferenceEquals(_offlineLoggedSshError, error))
+                return;
+
+            _offlineLoggedSshError = error;
+            _offlineLastSshError = InstallerLog.DescribeFailure(error);
+            AppendOfflineLog("Dynamic.OfflineUpdate.LogError", error);
         }
 
         private async Task DropOfflineConnectionKeepPackageAsync()

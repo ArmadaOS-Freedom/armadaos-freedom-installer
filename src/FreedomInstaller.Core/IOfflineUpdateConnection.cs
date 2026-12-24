@@ -13,5 +13,7 @@ public interface IOfflineUpdateConnection : IAsyncDisposable
 
     JsonElement DeviceInfo { get; }
 
+    Exception? BackgroundError => null;
+
     string Diagnostics { get; }
 }

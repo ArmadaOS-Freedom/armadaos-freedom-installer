@@ -1471,7 +1471,7 @@
   "Dynamic.OfflineUpdate.LogRecoverySaved": "已保存并校验本机恢复资料：{0}。",
   "Dynamic.OfflineUpdate.LogRecoveryIgnored": "已保留但未复用本机旧恢复资料（校验未通过）：{0}",
   "Dynamic.OfflineUpdate.LogRecoveryExportResumed": "平板已完成准备，仅导出恢复资料（会话 {0}），不会再次准备或上传。",
-  "Dynamic.OfflineUpdate.LogPoisonedConnectionReleased": "取消时已有请求发往平板，连接已释放；升级包与已保存的会话记录保留，请重新连接后继续。",
+  "Dynamic.OfflineUpdate.LogPoisonedConnectionReleased": "本次连接已释放；升级包与已保存的会话记录保留，请重新连接后继续。",
   "Dynamic.OfflineUpdate.LogDamagedSessionRecord": "会话记录损坏，已跳过且未改写：{0}（{1}）",
   "Dynamic.OfflineUpdate.StateDamagedSessionRecord": "有 {0} 条升级记录无法读取，已跳过并保留原文件（{1}：{2}）。其他记录和升级包仍可使用。",
   "Dynamic.OfflineUpdate.LogSavedSessionsUnavailable": "无法读取已保存的升级会话：{0}",
