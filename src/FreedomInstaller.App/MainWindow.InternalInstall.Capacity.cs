@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using FreedomInstaller.Core;
 
@@ -480,12 +481,13 @@ public partial class MainWindow
 
         var value = (long)Math.Round(e.NewValue, MidpointRounding.AwayFromZero);
 
-        // 仅指针选择吸附到推荐值；键盘加减始终保留逐 GiB 调整。
+        // 拖动从滑条当前值增减，拖动中回写推荐值会吃掉小幅移动。
         var snapped = InternalInstallCapacitySelection.Select(
             value,
             (long)InternalInstallCapacitySlider.Minimum,
             (long)InternalInstallCapacitySlider.Maximum,
-            Mouse.LeftButton == MouseButtonState.Pressed);
+            pointerSelecting: Mouse.LeftButton == MouseButtonState.Pressed,
+            thumbDragging: Mouse.Captured is Thumb { IsDragging: true });
         if (snapped != value)
         {
             // 吸附改变了值：在抑制保护下同步滑条，避免 ValueChanged 重入与重复 Prepare。
@@ -509,6 +511,23 @@ public partial class MainWindow
         InvalidateInternalInstallAllocation(clearPackage: false);
         ApplyInternalInstallCapacityPlan(value);
         RefreshInternalInstallActions();
+    }
+
+    private void OnInternalInstallCapacityDragCompleted(object sender, DragCompletedEventArgs e)
+    {
+        var slider = InternalInstallCapacitySlider;
+        if (e.Canceled || !slider.IsEnabled || (e.HorizontalChange == 0 && e.VerticalChange == 0))
+        {
+            return;
+        }
+
+        var value = (long)Math.Round(slider.Value, MidpointRounding.AwayFromZero);
+        var snapped = InternalInstallCapacitySelection.Select(
+            value, (long)slider.Minimum, (long)slider.Maximum, pointerSelecting: true, thumbDragging: false);
+        if (snapped != value)
+        {
+            slider.Value = snapped;
+        }
     }
 
     /// <summary>

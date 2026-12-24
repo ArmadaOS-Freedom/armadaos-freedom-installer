@@ -222,6 +222,9 @@ public sealed class SourceWiringTests
         Assert.Contains("\"Dynamic.InternalInstall.Backup.FailedNote\"", failureNote, StringComparison.Ordinal);
         Assert.Contains("if (internalAutoBranch)", failureNote, StringComparison.Ordinal);
 
+        string attempt = Slice(backup, "_internalInstallAutomaticBackupAttempted = true;", "parentPath = TemporaryWorkRoot;");
+        Assert.Contains("RefreshInternalInstallAutomaticBackupAction();", attempt, StringComparison.Ordinal);
+
         // The step-0 OnNext path still waits for the same real backup; no second pipeline is introduced.
         string window = ReadEmbedded("FreedomInstaller.Tests.MainWindow.xaml.cs");
         Assert.Contains("await BackupInternalInstallCoreAsync();", window, StringComparison.Ordinal);
@@ -277,12 +280,19 @@ public sealed class SourceWiringTests
             "private void DisableInternalInstallCapacitySlider(");
         Assert.Contains("InternalInstallCapacityRatioBar.Visibility = Visibility.Collapsed;", reset, StringComparison.Ordinal);
 
-        // Pointer selection keeps recommendation snapping, while keyboard movement remains incremental.
-        string changed = Slice(capacity, "private void OnInternalInstallCapacityChanged(", "private bool ApplyInternalInstallCapacityPlan(");
+        string changed = Slice(capacity, "private void OnInternalInstallCapacityChanged(", "private void OnInternalInstallCapacityDragCompleted(");
         Assert.Contains("InternalInstallCapacitySelection.Select(", changed, StringComparison.Ordinal);
-        Assert.Contains("Mouse.LeftButton == MouseButtonState.Pressed", changed, StringComparison.Ordinal);
+        Assert.Contains("pointerSelecting: Mouse.LeftButton == MouseButtonState.Pressed", changed, StringComparison.Ordinal);
+        Assert.Contains("thumbDragging: Mouse.Captured is Thumb { IsDragging: true }", changed, StringComparison.Ordinal);
         Assert.Matches(@"_suppressInternalInstallCapacitySync = true;\s*try\s*\{[^}]*InternalInstallCapacitySlider\.Value = value;", changed);
         Assert.Contains("ApplyInternalInstallCapacityPlan(value);", changed, StringComparison.Ordinal);
+
+        string sliderTag = Slice(xaml, "x:Name=\"InternalInstallCapacitySlider\"", "/>");
+        Assert.Contains("Thumb.DragCompleted=\"OnInternalInstallCapacityDragCompleted\"", sliderTag, StringComparison.Ordinal);
+        string completed = Slice(capacity, "private void OnInternalInstallCapacityDragCompleted(", "private bool ApplyInternalInstallCapacityPlan(");
+        Assert.Contains("e.Canceled", completed, StringComparison.Ordinal);
+        Assert.Contains("pointerSelecting: true, thumbDragging: false", completed, StringComparison.Ordinal);
+        Assert.Contains("slider.Value = snapped;", completed, StringComparison.Ordinal);
     }
 
     [Fact]

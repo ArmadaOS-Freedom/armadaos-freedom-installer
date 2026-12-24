@@ -556,6 +556,7 @@ public partial class MainWindow
         if (internalAutoBranch)
         {
             _internalInstallAutomaticBackupAttempted = true;
+            RefreshInternalInstallAutomaticBackupAction();
         }
 
         // 复用模式完全忽略用户新的备份位置：工作父目录只能来自环境准备建立的会话。

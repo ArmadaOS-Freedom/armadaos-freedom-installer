@@ -2468,6 +2468,7 @@
                                             Value="16"
                                             IsEnabled="False"
                                             ValueChanged="OnInternalInstallCapacityChanged"
+                                            Thumb.DragCompleted="OnInternalInstallCapacityDragCompleted"
                                             Margin="0,14,0,0" />
 
                                     <TextBlock Text="{DynamicResource Static.InternalInstall.Capacity.Rule}"
