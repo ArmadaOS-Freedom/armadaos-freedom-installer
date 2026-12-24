@@ -38,6 +38,7 @@ internal sealed class OfflineUpdateSshNetTransport : IOfflineUpdateSshTransport
     private readonly OfflineUpdateSshPasswordOptions _options;
     private readonly Func<IPAddress, IPAddress?> _resolveSelectedSource;
     private readonly OfflineUpdateSshClientLease _clientLease = new();
+    private Exception? _backgroundError;
 
     internal OfflineUpdateSshNetTransport(OfflineUpdateSshPasswordOptions options)
         : this(options, OfflineUpdateSshUsbRoute.ResolveSelectedSource)
@@ -427,6 +428,13 @@ internal sealed class OfflineUpdateSshNetTransport : IOfflineUpdateSshTransport
         {
             KeepAliveInterval = TimeSpan.FromSeconds(15),
         };
+        var authenticated = false;
+
+        client.ErrorOccurred += (_, args) =>
+        {
+            if (Volatile.Read(ref authenticated) && ReferenceEquals(_clientLease.Current, client))
+                RecordBackgroundError(args.Exception);
+        };
 
         client.HostKeyReceived += (_, args) =>
         {
@@ -451,6 +459,7 @@ internal sealed class OfflineUpdateSshNetTransport : IOfflineUpdateSshTransport
         try
         {
             client.Connect();
+            Volatile.Write(ref authenticated, true);
             token.ThrowIfCancellationRequested();
         }
         catch (OperationCanceledException)
@@ -475,6 +484,14 @@ internal sealed class OfflineUpdateSshNetTransport : IOfflineUpdateSshTransport
                 $"The SSH connection to {_options.Host}:{_options.Port} failed: {ex.Message}",
                 ex);
         }
+    }
+
+    public Exception? BackgroundError => Volatile.Read(ref _backgroundError);
+
+    internal void RecordBackgroundError(Exception error)
+    {
+        ArgumentNullException.ThrowIfNull(error);
+        Interlocked.CompareExchange(ref _backgroundError, error, null);
     }
 
     private static void ReleaseClient(SshClient client)

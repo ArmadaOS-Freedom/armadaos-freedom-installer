@@ -79,6 +79,8 @@ internal interface IOfflineUpdateSshTransport : IDisposable
     /// null when the socket cannot be resolved.
     /// </summary>
     IOfflineUpdateSshSocketAbort? TryCreateSocketAbort();
+
+    Exception? BackgroundError => null;
 }
 
 internal interface IOfflineUpdateSshTransportFactory
@@ -136,7 +138,11 @@ public sealed class OfflineUpdateSshManagedConnection : IOfflineUpdateConnection
 
     public JsonElement DeviceInfo { get; }
 
-    public string Diagnostics => _diagnostics;
+    public Exception? BackgroundError => _transport.BackgroundError;
+
+    public string Diagnostics => BackgroundError is { } error
+        ? $"{_diagnostics}{Environment.NewLine}SSH background error: {error}"
+        : _diagnostics;
 
     public static Task<OfflineUpdateSshManagedConnection> ConnectAsync(
         OfflineUpdateSshPasswordOptions options,

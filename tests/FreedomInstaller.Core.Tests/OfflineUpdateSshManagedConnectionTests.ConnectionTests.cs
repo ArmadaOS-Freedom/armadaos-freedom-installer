@@ -15,6 +15,28 @@ namespace FreedomInstaller.Core.Tests;
 public sealed partial class OfflineUpdateSshManagedConnectionTests
 {
     [Fact]
+    public async Task BackgroundError_IsRetainedInConnectionDiagnostics()
+    {
+        var transport = new FakeTransport(HostKey(201))
+        {
+            ChannelFactory = _ => new FakeChannel(ReadyOutput(), false, exited: false),
+        };
+        await using var connection = await OfflineUpdateSshManagedConnection.ConnectCoreAsync(
+            Options(HostKey(201)), TimeSpan.FromSeconds(5), CancellationToken.None, Factory(transport));
+        var error = new IOException("USB connection reset");
+
+        transport.BackgroundError = error;
+
+        Assert.Same(error, connection.BackgroundError);
+        Assert.Contains(error.ToString(), connection.Diagnostics, StringComparison.Ordinal);
+
+        await connection.DisposeAsync();
+
+        Assert.Same(error, connection.BackgroundError);
+        Assert.Contains(error.ToString(), connection.Diagnostics, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Connect_RootDirect_NeverUsesSudoOrPassword()
     {
         var hostKey = HostKey(1);

@@ -35,6 +35,20 @@ public sealed class OfflineUpdateSshNetTransportTests
     private static OfflineUpdateSshHostKey Key(byte seed) => new("ssh-ed25519", Blob(seed));
 
     [Fact]
+    public void BackgroundError_KeepsTheFirstConnectionFailure()
+    {
+        var transport = new OfflineUpdateSshNetTransport(
+            UsbOptions(),
+            _ => IPAddress.Parse("172.16.42.2"));
+        var first = new IOException("USB connection reset");
+
+        transport.RecordBackgroundError(first);
+        transport.RecordBackgroundError(new IOException("Client not connected"));
+
+        Assert.Same(first, transport.BackgroundError);
+    }
+
+    [Fact]
     public void CapturedKeyIsNotTrustedBeforeTheApprovalReturns()
     {
         var gate = new OfflineUpdateSshHostKeyGate(Key(1));

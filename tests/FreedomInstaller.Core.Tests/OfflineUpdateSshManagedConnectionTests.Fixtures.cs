@@ -43,6 +43,8 @@ public sealed partial class OfflineUpdateSshManagedConnectionTests
 
         internal bool FailAuthentication { get; init; }
 
+        public Exception? BackgroundError { get; set; }
+
         internal Action? BeforeHostKeyApproval { get; init; }
 
         internal Func<string, FakeChannel> ChannelFactory { get; init; } =

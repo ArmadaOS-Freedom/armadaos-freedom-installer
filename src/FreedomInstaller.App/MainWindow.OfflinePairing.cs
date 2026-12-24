@@ -165,6 +165,8 @@ namespace FreedomInstaller.App
                     throw new LocalizedInvalidOperationException(M("Dynamic.OfflineUpdate.ErrorArmadaBootRequired", LocalizeModelName(model)));
                 }
                 _offlineSsh = conn;
+                _offlineLoggedSshError = null;
+                _offlineLastSshError = null;
                 _offlineTransfer = new OfflineUpdateTransfer(conn.Rpc);
                 _offlineConnectedModel = model.ToUpperInvariant();
                 bool legacyController = OfflineUpdateUiState.IsLegacyController(conn.DeviceInfo);

@@ -52,6 +52,15 @@ public class OfflineUpdateUiStateTests
         Assert.Equal(state, OfflineUpdateUiState.State(Receipt(state)));
     }
 
+    [Fact]
+    public void FailureDetail_ReadsDeviceWorkerResultError()
+    {
+        var receipt = Parse(
+            "{\"state\":\"failed\",\"result\":{\"state\":\"failed\",\"error\":\"payload checksum mismatch\"}}");
+
+        Assert.Equal("payload checksum mismatch", OfflineUpdateUiState.FailureDetail(receipt));
+    }
+
     // ---------- HasBlockingFlags ----------
 
     [Theory]

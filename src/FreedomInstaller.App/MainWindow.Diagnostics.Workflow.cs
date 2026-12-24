@@ -166,6 +166,7 @@ public partial class MainWindow
         if (_offlinePreflightError != null) sb.AppendLine("OfflineUpgradePreflightError: " + _uiText.Format(_offlinePreflightError));
         if (!string.IsNullOrWhiteSpace(_offlineLastLoggedPhase)) sb.AppendLine("OfflineUpgradeLastLoggedPhase: " + _offlineLastLoggedPhase);
         if (!string.IsNullOrWhiteSpace(_offlineLastCompletionState)) sb.AppendLine("OfflineUpgradeLastCompletionState: " + _offlineLastCompletionState);
+        if (!string.IsNullOrWhiteSpace(_offlineLastSshError)) sb.AppendLine("OfflineUpgradeSshError: " + _offlineLastSshError);
         sb.AppendLine("OfflineUpgradeReceiptLive: " + (_offlineReceiptLive ? "true" : "false"));
     }
 }
