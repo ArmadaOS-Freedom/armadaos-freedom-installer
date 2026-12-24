@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using FreedomInstaller.Core;
 
 namespace FreedomInstaller.App;
@@ -283,7 +284,7 @@ public partial class MainWindow
                 return;
             }
 
-            SetInternalInstallConfirmProgressIndeterminate(true);
+            SetInternalInstallPackageImportProgress(true);
             var imported = await PackageImporter.ImportAsync(
                 source,
                 model,
@@ -339,7 +340,8 @@ public partial class MainWindow
         }
         finally
         {
-            SetInternalInstallConfirmProgressIndeterminate(false);
+            // 导入结束（成功、失败或取消）都收起导入进度；主机侧准备仍由自己的进度条负责。
+            SetInternalInstallPackageImportProgress(false);
         }
     }
 
@@ -477,6 +479,7 @@ public partial class MainWindow
         }
 
         var value = (long)Math.Round(e.NewValue, MidpointRounding.AwayFromZero);
+
         if (value == _internalInstallAndroidGiB && _internalInstallAllocation is not null)
         {
             return;
@@ -485,6 +488,23 @@ public partial class MainWindow
         InvalidateInternalInstallAllocation(clearPackage: false);
         ApplyInternalInstallCapacityPlan(value);
         RefreshInternalInstallActions();
+    }
+
+    private void OnInternalInstallCapacityDragCompleted(object sender, DragCompletedEventArgs e)
+    {
+        var slider = InternalInstallCapacitySlider;
+        if (e.Canceled || !slider.IsEnabled || (e.HorizontalChange == 0 && e.VerticalChange == 0))
+        {
+            return;
+        }
+
+        var value = (long)Math.Round(slider.Value, MidpointRounding.AwayFromZero);
+        var snapped = InternalPartitionPlanner.SnapAndroidGiBToRecommendation(
+            value, (long)slider.Minimum, (long)slider.Maximum);
+        if (snapped != value)
+        {
+            slider.Value = snapped;
+        }
     }
 
     /// <summary>
@@ -527,6 +547,7 @@ public partial class MainWindow
                 totalBytes > 0 ? FormatBytes(totalBytes) : UnknownValue);
             SetText(InternalInstallCapacityAndroidText, "Dynamic.RawValue", FormatBytes(plan.AndroidBytes));
             SetText(InternalInstallCapacityLinuxText, "Dynamic.RawValue", FormatBytes(plan.LinuxBytes));
+            RenderInternalInstallCapacityRatio(plan.AndroidBytes, plan.LinuxBytes);
             SetInternalInstallCapacityStatus(
                 M(
                     "Dynamic.InternalInstall.Capacity.PlanReady",
@@ -547,12 +568,54 @@ public partial class MainWindow
                 SetText(InternalInstallCapacityTotalText, "Dynamic.RawValue", UnknownValue);
                 SetText(InternalInstallCapacityAndroidText, "Dynamic.RawValue", UnknownValue);
                 SetText(InternalInstallCapacityLinuxText, "Dynamic.RawValue", UnknownValue);
+                ResetInternalInstallCapacityRatio();
                 SetInternalInstallCapacityStatus(
                     M("Dynamic.InternalInstall.Capacity.PlanFailed", exception));
             }
 
             return false;
         }
+    }
+
+    /// <summary>
+    /// 用同一份真实规划的字节数更新滑条上方的左右比例图与容量文字：左 Android、右 Linux，
+    /// 星号列宽直接取 <see cref="InternalAllocationPlan.AndroidBytes"/> / <see cref="InternalAllocationPlan.LinuxBytes"/>。
+    /// </summary>
+    private void RenderInternalInstallCapacityRatio(long androidBytes, long linuxBytes)
+    {
+        if (!_ready)
+        {
+            return;
+        }
+
+        InternalInstallCapacityRatioBar.Visibility = Visibility.Visible;
+        InternalInstallCapacityRatioAndroidColumn.Width =
+            new GridLength(Math.Max(1d, androidBytes), GridUnitType.Star);
+        InternalInstallCapacityRatioLinuxColumn.Width =
+            new GridLength(Math.Max(1d, linuxBytes), GridUnitType.Star);
+        SetText(
+            InternalInstallCapacityRatioAndroidText,
+            "Dynamic.InternalInstall.Capacity.RatioAndroid",
+            FormatBytes(androidBytes));
+        SetText(
+            InternalInstallCapacityRatioLinuxText,
+            "Dynamic.InternalInstall.Capacity.RatioLinux",
+            FormatBytes(linuxBytes));
+    }
+
+    /// <summary>没有有效规划时的安全空态：整条比例图收起，文字写未知，不编造任何比例。</summary>
+    private void ResetInternalInstallCapacityRatio()
+    {
+        if (!_ready)
+        {
+            return;
+        }
+
+        InternalInstallCapacityRatioBar.Visibility = Visibility.Collapsed;
+        InternalInstallCapacityRatioAndroidColumn.Width = new GridLength(1d, GridUnitType.Star);
+        InternalInstallCapacityRatioLinuxColumn.Width = new GridLength(1d, GridUnitType.Star);
+        SetText(InternalInstallCapacityRatioAndroidText, "Dynamic.RawValue", UnknownValue);
+        SetText(InternalInstallCapacityRatioLinuxText, "Dynamic.RawValue", UnknownValue);
     }
 
     private void DisableInternalInstallCapacitySlider(UiMessage diagnostic)
@@ -581,6 +644,7 @@ public partial class MainWindow
         SetText(InternalInstallCapacityTotalText, "Dynamic.RawValue", UnknownValue);
         SetText(InternalInstallCapacityAndroidText, "Dynamic.RawValue", UnknownValue);
         SetText(InternalInstallCapacityLinuxText, "Dynamic.RawValue", UnknownValue);
+        ResetInternalInstallCapacityRatio();
         SetInternalInstallCapacityStatus(diagnostic);
     }
 
@@ -1114,6 +1178,7 @@ public partial class MainWindow
         SetText(InternalInstallCapacityTotalText, "Dynamic.RawValue", UnknownValue);
         SetText(InternalInstallCapacityAndroidText, "Dynamic.RawValue", UnknownValue);
         SetText(InternalInstallCapacityLinuxText, "Dynamic.RawValue", UnknownValue);
+        ResetInternalInstallCapacityRatio();
         SetInternalInstallCapacityStatus(M("Dynamic.InternalInstall.Capacity.StatusWaiting"));
     }
 
@@ -1218,6 +1283,22 @@ public partial class MainWindow
 
         InternalInstallCapacityPreparationProgressBar.IsIndeterminate = running;
         InternalInstallCapacityPreparationProgressBar.Visibility =
+            running ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>
+    /// 安装包导入专属进度条：只反映导入本身，不再点亮容量页 / 确认页的准备进度。
+    /// 真正的主机侧 Prepare 仍由 <see cref="SetInternalInstallConfirmProgressIndeterminate"/> 负责。
+    /// </summary>
+    private void SetInternalInstallPackageImportProgress(bool running)
+    {
+        if (!_ready)
+        {
+            return;
+        }
+
+        InternalInstallPackageImportProgressBar.IsIndeterminate = running;
+        InternalInstallPackageImportProgressBar.Visibility =
             running ? Visibility.Visible : Visibility.Collapsed;
     }
 }

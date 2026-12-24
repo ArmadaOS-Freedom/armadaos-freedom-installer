@@ -101,7 +101,7 @@ def _wpf_maintenance_xaml():
     parts = []
     for name, end_marker in (
         ("BootMaintenanceEntryPanel", 'x:Name="InternalInstallCheckProgressText"'),
-        ("BootMaintenanceSourcesPage", 'x:Name="InternalInstallExitMaintenancePanel"'),
+        ("BootMaintenanceSourcesPage", 'x:Name="InternalInstallLogExpander"'),
     ):
         start = text.index('x:Name="%s"' % name)
         parts.append(text[start:text.index(end_marker, start)])

@@ -444,6 +444,7 @@ public partial class MainWindow
 
         // 容量分配的系统包、滑条与校验入口由本步自己的实现管理；这里只刷新它们的最终可用性。
         RenderInternalInstallBackupDetail();
+        RefreshInternalInstallAutomaticBackupAction();
         RefreshInternalInstallExitActions();
         RefreshInternalInstallCapacityActions();
 

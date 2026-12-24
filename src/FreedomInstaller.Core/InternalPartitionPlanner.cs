@@ -46,6 +46,11 @@ public static class InternalPartitionPlanner
     private const long BackupTailBytes = 2L * GiB;
     private const string UserdataName = "userdata";
 
+    // Recommended Android sizes offered by both installer windows; a choice within the snap window of one of
+    // them lands on the recommendation so the user does not stop one or two GiB short of a round value.
+    private static readonly long[] RecommendedAndroidGiB = { 128, 256, 512 };
+    private const long RecommendationSnapGiB = 2;
+
     /// <summary>
     /// Plans the internal layout for <paramref name="androidGiB"/> whole GiB of Android userdata on top of
     /// <paramref name="original"/>.
@@ -156,6 +161,37 @@ public static class InternalPartitionPlanner
         BuildPlan(original, maximumGiB, storage);
 
         return new AndroidAllocationRange(MinimumAndroidGiB, maximumGiB);
+    }
+
+    /// <summary>
+    /// Moves <paramref name="value"/> onto the recommended Android size (128, 256 or 512 GiB) it is closest to,
+    /// but only when the value already lies inside the inclusive <paramref name="minimumGiB"/> –
+    /// <paramref name="maximumGiB"/> range, is at most 2 GiB away from that recommendation, and the
+    /// recommendation itself lies inside the range. Every other whole GiB is returned unchanged: ordinary
+    /// values are never clamped and no floating-point state is introduced.
+    /// </summary>
+    /// <returns>The recommendation when it applies; otherwise <paramref name="value"/> exactly as given.</returns>
+    public static long SnapAndroidGiBToRecommendation(long value, long minimumGiB, long maximumGiB)
+    {
+        if (value < minimumGiB || value > maximumGiB)
+        {
+            return value;
+        }
+
+        foreach (long recommendation in RecommendedAndroidGiB)
+        {
+            if (recommendation < minimumGiB || recommendation > maximumGiB)
+            {
+                continue;
+            }
+
+            if (Math.Abs(value - recommendation) <= RecommendationSnapGiB)
+            {
+                return recommendation;
+            }
+        }
+
+        return value;
     }
 
     private static InternalAllocationPlan BuildPlan(GptTable original, long androidGiB, PackageStorage storage)

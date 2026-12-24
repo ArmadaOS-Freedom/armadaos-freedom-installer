@@ -526,6 +526,22 @@ public sealed class UiTextTests
         return arguments;
     }
 
+    [Theory]
+    [InlineData(InternalInstallOutcome.Failed, true)]
+    [InlineData(InternalInstallOutcome.Cancelled, true)]
+    [InlineData(InternalInstallOutcome.UnknownWriteOutcome, true)]
+    [InlineData(InternalInstallOutcome.Completed, false)]
+    [InlineData(InternalInstallOutcome.AwaitingAndroidInitialization, false)]
+    [InlineData(InternalInstallOutcome.AwaitingUsbAuthorization, false)]
+    [InlineData(InternalInstallOutcome.AwaitingLinuxFirstBoot, false)]
+    [InlineData(InternalInstallOutcome.InstallationCompleted, false)]
+    [InlineData(null, false)]
+    public void InternalInstallExitCloseGuidance_OnlyMatchesTerminalOutcomes(
+        InternalInstallOutcome? outcome, bool expected)
+    {
+        Assert.Equal(expected, UiText.InternalInstallExitRequiresCloseGuidance(outcome));
+    }
+
     private static Dictionary<string, string> ReadCatalog(string resourceName)
     {
         var stream = typeof(UiText).Assembly.GetManifestResourceStream(resourceName);
