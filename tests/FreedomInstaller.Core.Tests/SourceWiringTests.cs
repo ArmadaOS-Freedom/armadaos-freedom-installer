@@ -277,9 +277,10 @@ public sealed class SourceWiringTests
             "private void DisableInternalInstallCapacitySlider(");
         Assert.Contains("InternalInstallCapacityRatioBar.Visibility = Visibility.Collapsed;", reset, StringComparison.Ordinal);
 
-        // The slider handler snaps through the Core helper and re-syncs under the suppression flag.
+        // Pointer selection keeps recommendation snapping, while keyboard movement remains incremental.
         string changed = Slice(capacity, "private void OnInternalInstallCapacityChanged(", "private bool ApplyInternalInstallCapacityPlan(");
-        Assert.Contains("InternalPartitionPlanner.SnapAndroidGiBToRecommendation(", changed, StringComparison.Ordinal);
+        Assert.Contains("InternalInstallCapacitySelection.Select(", changed, StringComparison.Ordinal);
+        Assert.Contains("Mouse.LeftButton == MouseButtonState.Pressed", changed, StringComparison.Ordinal);
         Assert.Matches(@"_suppressInternalInstallCapacitySync = true;\s*try\s*\{[^}]*InternalInstallCapacitySlider\.Value = value;", changed);
         Assert.Contains("ApplyInternalInstallCapacityPlan(value);", changed, StringComparison.Ordinal);
     }
@@ -315,6 +316,42 @@ public sealed class SourceWiringTests
         Assert.DoesNotContain("Visibility.Collapsed", writing, StringComparison.Ordinal);
         Assert.Contains("InternalInstallExitMaintenanceButton.IsEnabled = false;", writing, StringComparison.Ordinal);
         Assert.Contains("Dynamic.InternalInstall.Exit.BlockedDuringExecution", writing, StringComparison.Ordinal);
+        Assert.Contains("UiText.InternalInstallExitRequiresCloseGuidance", writing, StringComparison.Ordinal);
+        Assert.Contains("Dynamic.InternalInstall.Exit.TerminatedAfterWrite", writing, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void FirstInstallPcRecoveryFallback_ExplainsReadOnlySelectionBeforePicker()
+    {
+        string backup = ReadEmbedded("FreedomInstaller.Tests.MainWindow.InternalInstall.Backup.cs");
+        string fallback = Slice(
+            backup,
+            "ChooseRecoveryFromPcAsync(",
+            "var resolved = UninstallBackupDirectorySelection.Resolve");
+
+        int explanation = fallback.IndexOf(
+            "ConfirmInternalInstallBackupFolderSelection(\"Dynamic.RecoverySource.PickOriginalExplain\")",
+            StringComparison.Ordinal);
+        int picker = fallback.IndexOf(
+            "PickExistingDirectory(null, \"Dynamic.RecoverySource.PickOriginal\")",
+            StringComparison.Ordinal);
+        Assert.True(explanation >= 0 && picker > explanation,
+            "The read-only explanation must precede the existing-backup picker.");
+    }
+
+    [Fact]
+    public void InternalInstallExitButton_WrapsItsLocalizedText()
+    {
+        string xaml = ReadEmbedded("FreedomInstaller.Tests.MainWindow.xaml");
+        string button = Slice(
+            xaml,
+            "<Button x:Name=\"InternalInstallExitMaintenanceButton\"",
+            "</Button>");
+
+        Assert.Contains("<Button.ContentTemplate>", button, StringComparison.Ordinal);
+        Assert.Contains("Text=\"{Binding}\"", button, StringComparison.Ordinal);
+        Assert.Contains("TextWrapping=\"Wrap\"", button, StringComparison.Ordinal);
+        Assert.Contains("TextAlignment=\"Center\"", button, StringComparison.Ordinal);
     }
 
     private static int CountOccurrences(string source, string value)

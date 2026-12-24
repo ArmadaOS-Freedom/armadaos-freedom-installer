@@ -1168,6 +1168,10 @@ public partial class MainWindow
         CancellationToken token)
     {
         SetInternalInstallBackupStatus(M("Dynamic.RecoverySource.BoardRetryWithPc"));
+        if (!ConfirmInternalInstallBackupFolderSelection("Dynamic.RecoverySource.PickOriginalExplain"))
+        {
+            throw new OperationCanceledException(token);
+        }
         var selected = PickExistingDirectory(null, "Dynamic.RecoverySource.PickOriginal");
         token.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(selected))

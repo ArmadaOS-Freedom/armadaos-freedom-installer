@@ -972,7 +972,15 @@
                                     IsEnabled="False"
                                     FontSize="12"
                                     Padding="10,6"
-                                    Margin="0,8,0,0" />
+                                    Margin="0,8,0,0">
+                                <Button.ContentTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding}"
+                                                   TextWrapping="Wrap"
+                                                   TextAlignment="Center" />
+                                    </DataTemplate>
+                                </Button.ContentTemplate>
+                            </Button>
                             <TextBlock x:Name="InternalInstallExitMaintenanceStatusText"
                                        FontSize="11"
                                        Foreground="{DynamicResource MutedBrush}"

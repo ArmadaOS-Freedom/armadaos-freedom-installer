@@ -172,6 +172,11 @@ internal sealed partial class UiText
     internal static UiMessage InternalInstallExecutionFailure(InternalInstallResult result) =>
         DisplayError((object?)result.WorkDiskSpaceFailure ?? result.Diagnostic ?? result.ErrorCode);
 
+    internal static bool InternalInstallExitRequiresCloseGuidance(InternalInstallOutcome? outcome) =>
+        outcome is InternalInstallOutcome.Failed
+            or InternalInstallOutcome.Cancelled
+            or InternalInstallOutcome.UnknownWriteOutcome;
+
     /// <summary>
     /// Maps a raw or untyped value flowing to the visible surface onto a localized semantic message.
     /// Already-localized messages are passed through; null or blank values become a neutral fallback.

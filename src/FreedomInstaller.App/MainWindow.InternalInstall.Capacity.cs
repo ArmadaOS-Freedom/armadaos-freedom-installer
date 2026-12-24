@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using FreedomInstaller.Core;
 
 namespace FreedomInstaller.App;
@@ -479,11 +480,12 @@ public partial class MainWindow
 
         var value = (long)Math.Round(e.NewValue, MidpointRounding.AwayFromZero);
 
-        // 推荐吸附只做纯算术：在可选范围内且距 128 / 256 / 512 不超过 2 GiB 时落到推荐值，其他整数原样保留。
-        var snapped = InternalPartitionPlanner.SnapAndroidGiBToRecommendation(
+        // 仅指针选择吸附到推荐值；键盘加减始终保留逐 GiB 调整。
+        var snapped = InternalInstallCapacitySelection.Select(
             value,
             (long)InternalInstallCapacitySlider.Minimum,
-            (long)InternalInstallCapacitySlider.Maximum);
+            (long)InternalInstallCapacitySlider.Maximum,
+            Mouse.LeftButton == MouseButtonState.Pressed);
         if (snapped != value)
         {
             // 吸附改变了值：在抑制保护下同步滑条，避免 ValueChanged 重入与重复 Prepare。

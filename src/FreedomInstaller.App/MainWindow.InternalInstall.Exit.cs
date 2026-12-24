@@ -622,7 +622,10 @@ public partial class MainWindow
             _internalInstallExitPanelShown = true;
             InternalInstallExitMaintenanceButton.IsEnabled = false;
             SetContent(InternalInstallExitMaintenanceButton, "Dynamic.InternalInstall.Exit.Button");
-            SetInternalInstallExitStatus(M("Dynamic.InternalInstall.Exit.BlockedDuringExecution"));
+            SetInternalInstallExitStatus(M(
+                UiText.InternalInstallExitRequiresCloseGuidance(_internalInstallBackend?.LastResult?.Outcome)
+                    ? "Dynamic.InternalInstall.Exit.TerminatedAfterWrite"
+                    : "Dynamic.InternalInstall.Exit.BlockedDuringExecution"));
             return;
         }
 
