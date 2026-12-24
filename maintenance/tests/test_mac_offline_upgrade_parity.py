@@ -150,6 +150,14 @@ class MacOfflineUpgradeParityTests(unittest.TestCase):
     def test_code_makes_the_same_core_and_state_calls(self):
         self.assertEqual(_shared_calls(WPF_CODE), _shared_calls(MAC_CODE))
 
+    def test_persisted_failure_displays_the_shared_receipt_detail(self):
+        for page in (WPF_CODE[0], MAC_CODE[0]):
+            with self.subTest(platform=page.parent.name):
+                code = page.read_text(encoding="utf-8")
+                persisted = code.split("private void ShowPersistedOfflineResult(", 1)[1]
+                failed = persisted.split('case "failed":', 1)[1].split("break;", 1)[0]
+                self.assertIn("OfflineUpdateUiState.FailureDetail(receipt)", failed)
+
     def test_accepted_models_match(self):
         # The model gate lives in the page code on both sides (Core does not route offline upgrades by model).
         pattern = r'string\.Equals\(model, "([A-Z0-9]+)"'

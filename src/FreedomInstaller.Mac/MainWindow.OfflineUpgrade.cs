@@ -1674,7 +1674,7 @@ public partial class MainWindow
             case "failed":
                 ClearOfflineActionEligibility();
                 SetText(OfflineStateText, "Dynamic.OfflineUpdate.StateFailed",
-                    GetJsonString(receipt, "error") ?? string.Empty);
+                    OfflineUpdateUiState.FailureDetail(receipt) ?? string.Empty);
                 break;
             default:
                 SetText(OfflineStateText, "Dynamic.OfflineUpdate.StatePersistedResult",

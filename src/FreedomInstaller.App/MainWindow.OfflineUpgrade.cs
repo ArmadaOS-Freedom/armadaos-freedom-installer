@@ -1796,7 +1796,7 @@ namespace FreedomInstaller.App
                 case "failed":
                     ClearOfflineActionEligibility();
                     SetText(OfflineUpgradePanel.StateText, "Dynamic.OfflineUpdate.StateFailed",
-                        GetJsonString(receipt, "error") ?? string.Empty);
+                        OfflineUpdateUiState.FailureDetail(receipt) ?? string.Empty);
                     break;
                 default:
                     SetText(OfflineUpgradePanel.StateText, "Dynamic.OfflineUpdate.StatePersistedResult",
