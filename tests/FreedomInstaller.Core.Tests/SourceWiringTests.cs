@@ -281,17 +281,15 @@ public sealed class SourceWiringTests
         Assert.Contains("InternalInstallCapacityRatioBar.Visibility = Visibility.Collapsed;", reset, StringComparison.Ordinal);
 
         string changed = Slice(capacity, "private void OnInternalInstallCapacityChanged(", "private void OnInternalInstallCapacityDragCompleted(");
-        Assert.Contains("InternalInstallCapacitySelection.Select(", changed, StringComparison.Ordinal);
-        Assert.Contains("pointerSelecting: Mouse.LeftButton == MouseButtonState.Pressed", changed, StringComparison.Ordinal);
-        Assert.Contains("thumbDragging: Mouse.Captured is Thumb { IsDragging: true }", changed, StringComparison.Ordinal);
-        Assert.Matches(@"_suppressInternalInstallCapacitySync = true;\s*try\s*\{[^}]*InternalInstallCapacitySlider\.Value = value;", changed);
+        Assert.DoesNotMatch(@"\.Value\s*=", changed);
+        Assert.DoesNotContain("SnapAndroidGiBToRecommendation", changed, StringComparison.Ordinal);
         Assert.Contains("ApplyInternalInstallCapacityPlan(value);", changed, StringComparison.Ordinal);
 
         string sliderTag = Slice(xaml, "x:Name=\"InternalInstallCapacitySlider\"", "/>");
         Assert.Contains("Thumb.DragCompleted=\"OnInternalInstallCapacityDragCompleted\"", sliderTag, StringComparison.Ordinal);
         string completed = Slice(capacity, "private void OnInternalInstallCapacityDragCompleted(", "private bool ApplyInternalInstallCapacityPlan(");
         Assert.Contains("e.Canceled", completed, StringComparison.Ordinal);
-        Assert.Contains("pointerSelecting: true, thumbDragging: false", completed, StringComparison.Ordinal);
+        Assert.Contains("InternalPartitionPlanner.SnapAndroidGiBToRecommendation(", completed, StringComparison.Ordinal);
         Assert.Contains("slider.Value = snapped;", completed, StringComparison.Ordinal);
     }
 

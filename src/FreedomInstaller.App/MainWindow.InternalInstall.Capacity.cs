@@ -6,7 +6,6 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
-using System.Windows.Input;
 using FreedomInstaller.Core;
 
 namespace FreedomInstaller.App;
@@ -481,28 +480,6 @@ public partial class MainWindow
 
         var value = (long)Math.Round(e.NewValue, MidpointRounding.AwayFromZero);
 
-        // 拖动从滑条当前值增减，拖动中回写推荐值会吃掉小幅移动。
-        var snapped = InternalInstallCapacitySelection.Select(
-            value,
-            (long)InternalInstallCapacitySlider.Minimum,
-            (long)InternalInstallCapacitySlider.Maximum,
-            pointerSelecting: Mouse.LeftButton == MouseButtonState.Pressed,
-            thumbDragging: Mouse.Captured is Thumb { IsDragging: true });
-        if (snapped != value)
-        {
-            // 吸附改变了值：在抑制保护下同步滑条，避免 ValueChanged 重入与重复 Prepare。
-            value = snapped;
-            _suppressInternalInstallCapacitySync = true;
-            try
-            {
-                InternalInstallCapacitySlider.Value = value;
-            }
-            finally
-            {
-                _suppressInternalInstallCapacitySync = false;
-            }
-        }
-
         if (value == _internalInstallAndroidGiB && _internalInstallAllocation is not null)
         {
             return;
@@ -522,8 +499,8 @@ public partial class MainWindow
         }
 
         var value = (long)Math.Round(slider.Value, MidpointRounding.AwayFromZero);
-        var snapped = InternalInstallCapacitySelection.Select(
-            value, (long)slider.Minimum, (long)slider.Maximum, pointerSelecting: true, thumbDragging: false);
+        var snapped = InternalPartitionPlanner.SnapAndroidGiBToRecommendation(
+            value, (long)slider.Minimum, (long)slider.Maximum);
         if (snapped != value)
         {
             slider.Value = snapped;

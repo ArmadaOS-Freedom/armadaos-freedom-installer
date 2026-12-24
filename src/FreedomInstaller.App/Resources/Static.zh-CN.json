@@ -177,7 +177,7 @@
   "Static.InternalInstall.Capacity.PackageStatusInitial": "尚未选择系统包。",
   "Static.InternalInstall.Capacity.RatioAndroidLabel": "安卓",
   "Static.InternalInstall.Capacity.RatioLinuxLabel": "Linux",
-  "Static.InternalInstall.Capacity.RecommendationHint": "推荐给安卓分配 128 / 256 / 512 GiB。在推荐值附近松开滑块时会自动吸附，也可以用方向键逐 GiB 调整。",
+  "Static.InternalInstall.Capacity.RecommendationHint": "推荐给安卓分配 128 / 256 / 512 GiB。拖到推荐值附近再松开滑块会自动吸附。点按滑轨或使用方向键可逐 GiB 调整。",
   "Static.InternalInstall.Capacity.Rule": "安卓用户数据至少需要 16 GiB，Linux 至少需要 64 GiB（含 1 GiB 启动区）。另有固定的 2 GiB 用于保存系统恢复备份。",
   "Static.InternalInstall.Capacity.StatusWaiting": "完成备份并校验系统包后，才能分配空间。",
   "Static.InternalInstall.Capacity.Title": "分配空间",
