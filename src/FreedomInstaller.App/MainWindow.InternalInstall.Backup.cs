@@ -109,6 +109,14 @@ public partial class MainWindow
             return;
         }
 
+        // 打开目录选择窗之前先说明：为什么需要 9008 恢复资料、应选哪种目录、原备份只读不改写。
+        // 用户确认后才弹目录窗；取消说明或目录窗时保留当前状态，不自动进入设备操作。
+        if (!ConfirmInternalInstallBackupFolderSelection(
+                "Dynamic.InternalInstall.Backup.SelectFolderExplain"))
+        {
+            return;
+        }
+
         var dialog = new Microsoft.Win32.OpenFolderDialog
         {
             Title = T("Dynamic.InternalInstall.Backup.SelectFolderTitle"),
@@ -130,6 +138,29 @@ public partial class MainWindow
         // 用户明确选的目录（哪怕和现在的相同）：换恢复来源时不再作废它。
         _userdataUninstallBackupParentFromSource = false;
         ApplyInternalInstallBackupParent(folder);
+    }
+
+    /// <summary>
+    /// 目录选择窗之前的说明与确认。返回 true 只表示用户同意继续选择目录，不代表任何备份或设备状态；
+    /// 取消时显示当前页可执行的下一步，不触发任何设备操作。
+    /// </summary>
+    private bool ConfirmInternalInstallBackupFolderSelection(string bodyKey)
+    {
+        var answer = MessageBox.Show(
+            this,
+            T(bodyKey),
+            T("Dynamic.InternalInstall.Backup.SelectFolderExplainTitle"),
+            MessageBoxButton.OKCancel,
+            MessageBoxImage.Information,
+            MessageBoxResult.OK);
+
+        if (answer == MessageBoxResult.OK)
+        {
+            return true;
+        }
+
+        SetInternalInstallBackupStatus(M("Dynamic.InternalInstall.Backup.SelectFolderCancelled"));
+        return false;
     }
 
     /// <summary>
@@ -180,6 +211,14 @@ public partial class MainWindow
         if (!HasCheckedInternalInstallDevice)
         {
             SetInternalInstallBackupStatus(M("Dynamic.InternalInstall.Backup.NeedCheck"));
+            return;
+        }
+
+        // 打开目录选择窗之前先说明：为什么需要 9008 恢复资料、应选哪种目录、原备份只读不改写。
+        // 用户确认后才弹目录窗；取消说明或目录窗时保留当前状态，不自动进入设备操作。
+        if (!ConfirmInternalInstallBackupFolderSelection(
+                "Dynamic.InternalInstall.Backup.SelectExistingFolderExplain"))
+        {
             return;
         }
 
@@ -382,6 +421,60 @@ public partial class MainWindow
     }
 
     /// <summary>
+    /// 自动备份面板上的可见动作按钮：与第 0 步「下一步」完全相同的路径——等待同一份真实备份实现，
+    /// 成功返回真实备份对象且检查仍有效时才导航到分配空间。不复制备份流水线，也不新增绕过备份的路线。
+    /// </summary>
+    private async void OnInternalInstallAutomaticBackupAction(object sender, RoutedEventArgs e)
+    {
+        if (!_ready || _busy || _internalInstallOperationActive || !IsInternalInstallMode)
+        {
+            return;
+        }
+
+        if (_internalInstallStep != 0 || !HasCheckedInternalInstallDevice)
+        {
+            return;
+        }
+
+        if (_internalInstallBackup is null)
+        {
+            await BackupInternalInstallCoreAsync();
+        }
+
+        if (_internalInstallBackup is null || !HasCheckedInternalInstallDevice)
+        {
+            return;
+        }
+
+        NavigateInternalInstallStep(2);
+    }
+
+    /// <summary>
+    /// 自动备份面板按钮的状态与文案：空闲且设备检查通过时可用；已尝试过但尚未成功时写「重试备份并继续」，
+    /// 否则写「开始备份并继续」。忙碌或检查未通过时禁用。
+    /// </summary>
+    private void RefreshInternalInstallAutomaticBackupAction()
+    {
+        if (!_ready || !IsInternalInstallMode)
+        {
+            return;
+        }
+
+        var idle = !_busy && !_internalInstallOperationActive;
+        var enabled = idle && HasCheckedInternalInstallDevice && _internalInstallBackup is null;
+        InternalInstallAutomaticBackupActionButton.IsEnabled = enabled;
+
+        SetContent(
+            InternalInstallAutomaticBackupActionButton,
+            _internalInstallAutomaticBackupAttempted
+                ? "Dynamic.InternalInstall.Backup.AutomaticRetry"
+                : "Dynamic.InternalInstall.Backup.AutomaticStart");
+    }
+
+    /// <summary>自动备份是否已经真实尝试过（无论成败），只用于按钮文案，不参与任何门槛。</summary>
+    private bool _internalInstallAutomaticBackupAttempted;
+
+    /// <summary>
     /// 真实只读备份的唯一实现（原「开始备份」正文）：已有 9008 会话时严格复用同一客户端与工具链；
     /// 没有会话时先加载并校验工具链、重新确认同一台平板，然后只自动进入一次 9008。
     /// </summary>
@@ -458,6 +551,13 @@ public partial class MainWindow
             return;
         }
 
+        // 自动分支从此处起就算一次真实尝试：下面任何提前返回都可能留下「重试」失败说明，
+        // 按钮文案必须与它一致。该标记只用于文案，不参与任何门槛。
+        if (internalAutoBranch)
+        {
+            _internalInstallAutomaticBackupAttempted = true;
+        }
+
         // 复用模式完全忽略用户新的备份位置：工作父目录只能来自环境准备建立的会话。
         // 内部安装自动分支同样只使用临时会话根目录（其恢复资料在关闭时受保留标志保护）；
         // 新建 / 共享模式仍要求一个真实存在的电脑备份父目录。
@@ -480,7 +580,7 @@ public partial class MainWindow
                         "Dynamic.InternalInstall.Backup.ExistingEnvironmentWorkspaceUnavailable",
                         exception));
                 SetInternalInstallBackupVerified(
-                    M("Dynamic.InternalInstall.Backup.FailedNote"));
+                    InternalInstallBackupFailureNote(internalAutoBranch, useExisting));
                 return;
             }
         }
@@ -914,9 +1014,7 @@ public partial class MainWindow
                                 existingDirectory!)
                             : M("Dynamic.InternalInstall.Backup.Cancelled", parentPath));
                     SetInternalInstallBackupVerified(
-                        useExisting
-                            ? M("Dynamic.InternalInstall.Backup.ExistingFailedNote")
-                            : M("Dynamic.InternalInstall.Backup.FailedNote"));
+                        InternalInstallBackupFailureNote(internalAutoBranch, useExisting));
                     RenderInternalInstallBackupDetail();
                     throw;
                 }
@@ -945,9 +1043,7 @@ public partial class MainWindow
                     StopInternalInstallBackupProgress();
                     SetInternalInstallBackupStatus(failure);
                     SetInternalInstallBackupVerified(
-                        useExisting
-                            ? M("Dynamic.InternalInstall.Backup.ExistingFailedNote")
-                            : M("Dynamic.InternalInstall.Backup.FailedNote"));
+                        InternalInstallBackupFailureNote(internalAutoBranch, useExisting));
                     RenderInternalInstallBackupDetail();
                     AppendLocalizedLog(failure);
                     // 首次安装自动备份失败：把本次尝试已完成的 ABL 捕获快照发布到诊断状态；
@@ -971,9 +1067,7 @@ public partial class MainWindow
                     if (_internalInstallBackup is null)
                     {
                         SetInternalInstallBackupVerified(
-                            useExisting
-                                ? M("Dynamic.InternalInstall.Backup.ExistingFailedNote")
-                                : M("Dynamic.InternalInstall.Backup.FailedNote"));
+                            InternalInstallBackupFailureNote(internalAutoBranch, useExisting));
                     }
 
                     // 从未用于任何设备命令的暂存工具链在失败后释放；已经进入 9008 的那一份由字段保留。
@@ -1253,6 +1347,23 @@ public partial class MainWindow
         }
 
         SetText(InternalInstallBackupVerifiedText, message);
+    }
+
+    /// <summary>
+    /// 备份失败后的「下一步」提示：首次安装的自动分支没有「开始备份」按钮，必须指向自动备份面板上
+    /// 真实可见的动作按钮；共享 / 交互备份页继续保留原来的「开始备份」/「校验已有备份」文案。
+    /// </summary>
+    private UiMessage InternalInstallBackupFailureNote(bool internalAutoBranch, bool useExisting)
+    {
+        if (internalAutoBranch)
+        {
+            return M("Dynamic.InternalInstall.Backup.AutomaticFailedNote");
+        }
+
+        return M(
+            useExisting
+                ? "Dynamic.InternalInstall.Backup.ExistingFailedNote"
+                : "Dynamic.InternalInstall.Backup.FailedNote");
     }
 
     private void SetInternalInstallBackupProgressIndeterminate(bool indeterminate, double value = 0d)

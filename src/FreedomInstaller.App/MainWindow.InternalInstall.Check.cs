@@ -810,6 +810,8 @@ public partial class MainWindow
         // 已有 9008 会话与工具链不受影响。
         InvalidateInternalInstallAllocation(clearPackage: true);
         ReleaseInternalInstallBackupObject();
+        // 新一轮检查从零开始：自动备份按钮回到「开始备份并继续」，不沿用上一次的尝试状态。
+        _internalInstallAutomaticBackupAttempted = false;
         RenderInternalInstallBackupDetail();
         SetInternalInstallBackupProgressIndeterminate(false);
 

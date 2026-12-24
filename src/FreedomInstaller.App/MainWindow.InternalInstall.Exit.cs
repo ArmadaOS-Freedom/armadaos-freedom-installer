@@ -592,8 +592,10 @@ public partial class MainWindow
     // ---------- 视图与诊断 ----------
 
     /// <summary>
-    /// 共享退出面板的唯一可用性入口：只在真实会话（或未确认的进入尝试）存在时显示，
-    /// 忙碌、操作中或退出等待中一律禁用；重置已经尝试过后只提供只读复查按钮。
+    /// 共享退出面板的唯一可用性入口：只要真实会话（或未确认的进入尝试）存在就保持可见，
+    /// 以便用户始终找得到这个固定入口；忙碌、操作中或退出等待中一律只禁用按钮。
+    /// 真实写入开始后面板同样保持可见但按钮禁用，并说明此刻不能退出的原因，绝不在写入中途放开重置。
+    /// 完全写入完成后才隐藏；重置已经尝试过后只提供只读复查按钮。
     /// </summary>
     private void RefreshInternalInstallExitActions()
     {
@@ -604,12 +606,23 @@ public partial class MainWindow
 
         var live = HasInternalInstallLiveEdlState;
 
-        // 真实写入开始后，旧维护退出面板不再提供任何操作，避免把执行现场交给旧重置流程。
+        // 真实写入开始后：旧维护退出/重置一律不可用，但入口仍可见并明确告知原因。
         if (HasInternalInstallExecutionStarted)
         {
-            _internalInstallExitPanelShown = false;
-            InternalInstallExitMaintenancePanel.Visibility = Visibility.Collapsed;
+            if (IsCompletedInternalInstallExecution)
+            {
+                // 完全写入完成：设备侧不再需要维护会话，入口可以收起。
+                _internalInstallExitPanelShown = false;
+                InternalInstallExitMaintenancePanel.Visibility = Visibility.Collapsed;
+                InternalInstallExitMaintenanceButton.IsEnabled = false;
+                return;
+            }
+
+            InternalInstallExitMaintenancePanel.Visibility = Visibility.Visible;
+            _internalInstallExitPanelShown = true;
             InternalInstallExitMaintenanceButton.IsEnabled = false;
+            SetContent(InternalInstallExitMaintenanceButton, "Dynamic.InternalInstall.Exit.Button");
+            SetInternalInstallExitStatus(M("Dynamic.InternalInstall.Exit.BlockedDuringExecution"));
             return;
         }
 
