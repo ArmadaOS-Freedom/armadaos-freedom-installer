@@ -80,8 +80,9 @@ jobs:
   # EDL toolchains, dotnet publish and the ad hoc signed .app bundle. Every
   # input is public: the checked-in vendor files plus the pinned downloads in
   # maintenance/build-inputs.json. The bundle is not notarized.
+  # On main, the installer release workflow packages macOS alongside Windows.
   build-macos:
-    if: github.event_name != 'workflow_dispatch' || inputs.package_test_version == ''
+    if: github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.package_test_version == '')
     name: Build the macOS installer (Apple silicon)
     runs-on: macos-15
     timeout-minutes: 60

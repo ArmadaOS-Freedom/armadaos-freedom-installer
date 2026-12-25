@@ -1,6 +1,8 @@
 name: Build installer release
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       version:
@@ -25,11 +27,11 @@ jobs:
       - name: Compute the shared installer version
         id: version
         env:
-          REQUESTED_VERSION: ${{ inputs.version }}
+          REQUESTED_VERSION: ${{ inputs.version || '' }}
         shell: bash
         run: |
           set -euo pipefail
-          version=$(PYTHONPATH=maintenance python3 -B -c 'import os; from build_installer_release import release_version, version_for_run; requested = os.environ["REQUESTED_VERSION"]; print(release_version(requested) if requested else version_for_run("1.1.6", int(os.environ["GITHUB_RUN_NUMBER"])))')
+          version=$(PYTHONPATH=maintenance python3 -B -c 'import os; from build_installer_release import release_version, version_for_run; requested = os.environ["REQUESTED_VERSION"]; print(release_version(requested) if requested else version_for_run("1.2.2", int(os.environ["GITHUB_RUN_NUMBER"])))')
           printf 'release_version=%s\n' "$version" >> "$GITHUB_OUTPUT"
           printf 'Installer release version: %s\n' "$version" >> "$GITHUB_STEP_SUMMARY"
 
