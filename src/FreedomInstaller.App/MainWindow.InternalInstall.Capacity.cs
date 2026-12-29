@@ -593,14 +593,8 @@ public partial class MainWindow
             new GridLength(Math.Max(1d, androidBytes), GridUnitType.Star);
         InternalInstallCapacityRatioLinuxColumn.Width =
             new GridLength(Math.Max(1d, linuxBytes), GridUnitType.Star);
-        SetText(
-            InternalInstallCapacityRatioAndroidText,
-            "Dynamic.InternalInstall.Capacity.RatioAndroid",
-            FormatBytes(androidBytes));
-        SetText(
-            InternalInstallCapacityRatioLinuxText,
-            "Dynamic.InternalInstall.Capacity.RatioLinux",
-            FormatBytes(linuxBytes));
+        SetText(InternalInstallCapacityRatioAndroidText, "Dynamic.RawValue", FormatBytes(androidBytes));
+        SetText(InternalInstallCapacityRatioLinuxText, "Dynamic.RawValue", FormatBytes(linuxBytes));
     }
 
     /// <summary>没有有效规划时的安全空态：整条比例图收起，文字写未知，不编造任何比例。</summary>

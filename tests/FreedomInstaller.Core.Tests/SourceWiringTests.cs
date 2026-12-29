@@ -3,6 +3,7 @@ using System.IO;
 using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
+using FreedomInstaller.App;
 using Xunit;
 
 namespace FreedomInstaller.Core.Tests;
@@ -270,6 +271,15 @@ public sealed class SourceWiringTests
             "private void RenderInternalInstallCapacityRatio(long androidBytes, long linuxBytes)",
             "private void ResetInternalInstallCapacityRatio()");
         Assert.Contains("InternalInstallCapacityRatioBar.Visibility = Visibility.Visible;", render, StringComparison.Ordinal);
+        foreach (string system in new[] { "Android", "Linux" })
+        {
+            Match label = Regex.Match(render,
+                $$"""SetText\(\s*InternalInstallCapacityRatio{{system}}Text,\s*"([^"]+)",\s*FormatBytes\({{system.ToLowerInvariant()}}Bytes\)\s*\)""");
+            Assert.True(label.Success, $"Missing {system} capacity label");
+            var message = new UiMessage(label.Groups[1].Value, "100.5 GiB");
+            Assert.Equal("100.5 GiB", new UiText(UiText.ChineseLanguage).FormatForDisplay(message));
+            Assert.Equal("100.5 GiB", new UiText(UiText.EnglishLanguage).FormatForDisplay(message));
+        }
 
         // A waiting / invalid state collapses the bar again instead of showing an equal-width placeholder.
         string invalidate = Slice(capacity, "private void InvalidateInternalInstallAllocation(bool clearPackage)", "private void ReleaseInternalInstallPackage()");
