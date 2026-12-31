@@ -286,6 +286,6 @@ public sealed class EdlRawBootRecipe
     public string DefaultEntry { get; }
 
     /// <summary>When true, the package declares <c>bootRecipe.linuxBootSource == "armada-boot-v1"</c>
-    /// (wire-optional; absence means legacy embedded boot). Only valid for <c>TB322FC</c>/<c>TB323FU</c>.</summary>
+    /// (wire-optional; absence means legacy embedded boot). Valid for models in <see cref="ArmadaBootModels"/>.</summary>
     public bool UsesArmadaBoot { get; }
 }

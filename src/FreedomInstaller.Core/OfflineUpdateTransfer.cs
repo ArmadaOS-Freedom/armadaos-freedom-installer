@@ -412,10 +412,10 @@ public sealed class OfflineUpdateTransfer
         if (!root.TryGetProperty("supportedModels", out var models) || models.ValueKind != JsonValueKind.Array ||
             !models.EnumerateArray().Any(x => x.ValueKind == JsonValueKind.String && x.GetString() == package.DeviceModel))
             throw new InvalidDataException("描述文件不支持目标设备型号。");
-        // The one offline-upgrade model list; an ARMADA_BOOT-only model (TB710FU) is further held to the
-        // disk boot source on every info/status document (ReadSlots).
+        // The one offline-upgrade model list; the ARMADA_BOOT-only TB710FU model is further held to the disk boot
+        // source on every info/status document (ReadSlots).
         if (!UpdatePackageDescriptor.SupportsOfflineUpgrade(package.DeviceModel))
-            throw new InvalidDataException("当前原生适配器仅支持 TB322FC/TB323FU/TB710FU 设备。");
+            throw new InvalidDataException("当前原生适配器仅支持 TB322FC/TB323FU/TB710FU/TB324ZC 设备。");
         var minimum = ParseVersion(RequiredString(root, "minimumUpdaterVersion", "descriptor"));
         if (!root.TryGetProperty("files", out var files) || files.ValueKind != JsonValueKind.Array)
             throw new InvalidDataException("描述文件仅支持 files 数组。");
@@ -713,9 +713,8 @@ public sealed class OfflineUpdateTransfer
     /// a half-populated pair is still rejected. On the native armada_boot path,
     /// actualSlot/inactiveSlot must be explicit JSON null and selectedSlot must
     /// be absent (any present-typed value, including null or non-string, is
-    /// rejected). An ARMADA_BOOT-only model (TB710FU) is accepted only on that
-    /// native armada_boot path: its raw A/B or legacy-controller report is
-    /// refused, because it has no raw Android Boot update path.
+    /// rejected). The ARMADA_BOOT-only TB710FU model is accepted only on that
+    /// native armada_boot path.
     /// </summary>
     private static SlotInfo ReadSlots(JsonElement value, string label, string model)
     {
@@ -762,7 +761,7 @@ public sealed class OfflineUpdateTransfer
 
     /// <summary>
     /// True when <paramref name="info"/> reports a boot path and slot shape the transfer accepts for
-    /// <paramref name="model"/>: for an ARMADA_BOOT-only model (TB710FU) exactly bootSource=armada_boot with JSON
+    /// <paramref name="model"/>: for the ARMADA_BOOT-only TB710FU model exactly bootSource=armada_boot with JSON
     /// null actualSlot/inactiveSlot and no selectedSlot. The installer windows use it before adopting a connection,
     /// with the same rule every info/status document is held to.
     /// </summary>

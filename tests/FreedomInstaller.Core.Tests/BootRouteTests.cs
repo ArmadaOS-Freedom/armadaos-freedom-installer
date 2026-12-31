@@ -196,11 +196,10 @@ public sealed class BootRouteTests
     }
 
     [Theory]
-    [InlineData("TB324ZC")]
     [InlineData("TB322FCX")]
     [InlineData("TB323FU_OTHER")]
     [InlineData("")]
-    public void Evaluate_OnlyTheTwoTicketModelsAreSupported(string model)
+    public void Evaluate_UnknownModelsAreUnsupported(string model)
     {
         var identity = new DeviceIdentity(Serial, model, BootloaderState.Unlocked);
 
@@ -210,6 +209,7 @@ public sealed class BootRouteTests
     [Theory]
     [InlineData(ModelA)]
     [InlineData(ModelB)]
+    [InlineData("TB324ZC")]
     public void Evaluate_ConfirmedUnlockIsTheOnlyUnlockedRoute(string model)
     {
         var identity = new DeviceIdentity(Serial, model, BootloaderState.Unlocked);

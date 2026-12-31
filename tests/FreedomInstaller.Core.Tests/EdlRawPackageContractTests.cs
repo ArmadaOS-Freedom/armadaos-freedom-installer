@@ -196,13 +196,13 @@ public sealed class EdlRawPackageContractTests
         Assert.Throws<InvalidDataException>(() => ArmadaBootModels.BoardId("tb710fu"));
         Assert.Throws<InvalidDataException>(() => ArmadaBootModels.BootRoot("TB999XX"));
 
-        // TB710FU and TB324ZC have only the disk boot; the other Y700 boards keep both paths.
+        // TB710FU has only the disk boot. TB324ZC advertises a disk-boot board while retaining the raw A/B route.
         Assert.True(ArmadaBootModels.IsArmadaBootOnly("TB710FU"));
-        Assert.True(ArmadaBootModels.IsArmadaBootOnly("TB324ZC"));
+        Assert.False(ArmadaBootModels.IsArmadaBootOnly("TB324ZC"));
         Assert.False(ArmadaBootModels.IsArmadaBootOnly("TB322FC"));
         Assert.False(ArmadaBootModels.IsArmadaBootOnly("TB323FU"));
         Assert.True(ArmadaBootModels.OfflineUpgradePathAllowed("TB324ZC", armadaBootSource: true));
-        Assert.False(ArmadaBootModels.OfflineUpgradePathAllowed("TB324ZC", armadaBootSource: false));
+        Assert.True(ArmadaBootModels.OfflineUpgradePathAllowed("TB324ZC", armadaBootSource: false));
         Assert.True(ArmadaBootModels.OfflineUpgradePathAllowed("TB710FU", armadaBootSource: true));
         Assert.False(ArmadaBootModels.OfflineUpgradePathAllowed("TB710FU", armadaBootSource: false));
         Assert.True(ArmadaBootModels.OfflineUpgradePathAllowed("TB323FU", armadaBootSource: false));

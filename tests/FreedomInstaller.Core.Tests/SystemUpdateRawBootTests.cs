@@ -27,6 +27,7 @@ public sealed class SystemUpdateRawBootTests : IClassFixture<EdlRawGblEnvelopeTe
         yield return new object[] { "TB322FC", new[] { "lenovo,elden", "qcom,sm8750" } };
         yield return new object[] { "TB323FU", new[] { "lenovo,baldur", "qcom,kaanapali" } };
         yield return new object[] { "TB710FU", new[] { "lenovo,tb710fu", "qcom,sm8650" } };
+        yield return new object[] { "TB324ZC", new[] { "lenovo,wuji", "qcom,kaanapali" } };
     }
 
     [Theory]

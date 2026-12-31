@@ -4,7 +4,7 @@ using System.Text.Json;
 using FreedomInstaller.Core;
 
 // File-only raw payload preparation; does not sign, access devices, authorize physical activation,
-// or enable TB710FU physical A/B. Generic core remains available to Windows callers separately.
+// or enable physical A/B on a model. Generic core remains available to Windows callers separately.
 internal static partial class Program
 {
     private const long MaxRawBytesLimit = 268435456L;
@@ -37,8 +37,8 @@ internal static partial class Program
             throw new InvalidDataException("slot must be 'a' or 'b'");
 
         var model = ReadNonBlankString(root, "model");
-        if (model is not ("TB322FC" or "TB323FU" or "TB710FU"))
-            throw new InvalidDataException("model must be 'TB322FC', 'TB323FU', or 'TB710FU'");
+        if (model is not ("TB322FC" or "TB323FU" or "TB710FU" or "TB324ZC"))
+            throw new InvalidDataException("model must be 'TB322FC', 'TB323FU', 'TB710FU', or 'TB324ZC'");
 
         var normalBootArgs = ReadNonBlankString(root, "normalBootArgs");
         var diagnosticBootArgs = ReadNonBlankString(root, "diagnosticBootArgs");

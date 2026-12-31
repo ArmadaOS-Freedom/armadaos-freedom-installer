@@ -115,12 +115,14 @@ public sealed class BehavioralTests
             DeviceProbe.IdentifyModel("[ro.product.model]: [TB323FU]\n[ro.product.vendor.model]: [TB323FU]"));
 
         Assert.Equal("TB323FU", DeviceProbe.IdentifyModel("[ro.product.model]: [Lenovo TB323FU_PRC]"));
+
+        Assert.Equal("TB324ZC", DeviceProbe.IdentifyModel("[ro.product.model]: [TB324ZC]"));
+        Assert.Equal("TB324ZC", DeviceProbe.IdentifyModel("[ro.product.name]: [Lenovo TB324ZC_PRC]"));
     }
 
     [Fact]
     public void IdentifyModel_RejectsOtherModelsAndSubstringMatches()
     {
-        Assert.Null(DeviceProbe.IdentifyModel("[ro.product.model]: [TB324ZC]"));
         Assert.Null(DeviceProbe.IdentifyModel("[ro.product.model]: [NOTTB322FC]"));
         Assert.Null(DeviceProbe.IdentifyModel(string.Empty));
     }

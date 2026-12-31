@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 namespace FreedomInstaller.Core
 {
     /// <summary>
-    /// Raw (pre-envelope) system-update payload construction for TB322FC / TB323FU / TB710FU.
+    /// Raw (pre-envelope) system-update payload construction for TB322FC / TB323FU / TB710FU / TB324ZC.
     /// A trusted caller supplies verified target deployment files, a same-slot base image and a
     /// measured byte budget, plus installed trusted native tool executables (tool path claims alone
     /// are not code provenance; the caller attests to installation provenance). This stage builds
@@ -52,7 +52,7 @@ namespace FreedomInstaller.Core
             if (request is null) throw new ArgumentNullException(nameof(request));
             if (runner is null) throw new ArgumentNullException(nameof(runner));
 
-            if (request.Model != "TB322FC" && request.Model != "TB323FU" && request.Model != "TB710FU")
+            if (request.Model != "TB322FC" && request.Model != "TB323FU" && request.Model != "TB710FU" && request.Model != "TB324ZC")
                 throw new ArgumentException($"Unsupported model '{request.Model}'.", nameof(request));
 
             if (request.MaxRawBytes <= 0 || request.MaxRawBytes > MaxRawPayloadBytes)

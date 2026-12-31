@@ -20,15 +20,15 @@ public sealed partial class UpdatePackageDescriptor
     };
 
     // Models whose installed systems the offline upgrade can drive. It follows Freedom's capability table
-    // (system_files/usr/lib/armada/updates/models.py, OFFLINE_UPGRADE_MODELS). TB710FU joins it only on the
-    // ARMADA_BOOT disk boot: the transfer and both installer windows refuse a TB710FU that does not report
-    // bootSource=armada_boot (ArmadaBootModels.OfflineUpgradePathAllowed). TB324ZC remains install-only
-    // until its offline transfer path is implemented.
+    // (system_files/usr/lib/armada/updates/models.py, OFFLINE_UPGRADE_MODELS). TB710FU is held to the
+    // ARMADA_BOOT disk boot. TB324ZC also has a disk-boot board entry, but its existing raw A/B update route
+    // remains available.
     private static readonly HashSet<string> OfflineUpgradeModelsSet = new(StringComparer.Ordinal)
     {
         "TB322FC",
         "TB323FU",
         "TB710FU",
+        "TB324ZC",
     };
 
     /// <summary>

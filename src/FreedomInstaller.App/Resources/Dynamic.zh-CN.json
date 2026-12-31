@@ -1493,7 +1493,7 @@
   "Dynamic.OfflineUpdate.ErrorRecoveryMissing": "电脑上找不到本次升级所需的恢复备份。请先点击「准备升级」保存并校验备份。",
   "Dynamic.OfflineUpdate.StateStoppedWaiting": "电脑已停止等待，平板上的任务可能仍在运行。稍后可点击「刷新」查看状态。",
   "Dynamic.OfflineUpdate.Phase.Uploading": "正在上传升级包",
-  "Dynamic.OfflineUpdate.ErrorUnsupportedModel": "暂不支持为型号 {0} 离线升级。目前支持 Y700 四代（TB322FC）、Y700 五代（TB323FU）和小新 Pad Pro GT（TB710FU）。",
+  "Dynamic.OfflineUpdate.ErrorUnsupportedModel": "暂不支持为型号 {0} 离线升级。目前支持 Y700 四代（TB322FC）、Y700 五代（TB323FU）、小新 Pad Pro GT（TB710FU）和无极（TB324ZC）。",
   "Dynamic.OfflineUpdate.ErrorArmadaBootRequired": "无法为 {0} 离线升级：安装器未能确认平板的 Linux 从 ARMADA_BOOT 启动。如果平板上安装的是旧版 Freedom，请先备份数据，再用当前安装器重新安装。",
   "Dynamic.OfflineUpdate.Phase.AwaitingRecoveryExport": "等待导出恢复资料",
   "Dynamic.OfflineUpdate.PairingFingerprints": "主机指纹：{0}\n客户端指纹：{1}",

@@ -146,6 +146,7 @@ internal sealed partial class UiText
             "TB322FC" => "Static.ModelName.Tb322fc",
             "TB323FU" => "Static.ModelName.Tb323fu",
             "TB710FU" => "Static.ModelName.Tb710fu",
+            "TB324ZC" => "Static.ModelName.Tb324zc",
             _ => null,
         };
 

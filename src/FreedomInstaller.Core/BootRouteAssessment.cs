@@ -182,7 +182,7 @@ public enum BootRouteStatus
 /// Decides which boot route a device can take, from already collected evidence only. This type never touches
 /// a device, never runs a command and never turns a report into a write permission.
 /// <para>
-/// The decision is deliberately closed: only the exact models TB322FC / TB323FU are routed (TB710FU is
+/// The decision is deliberately closed: only the exact supported models are routed (TB710FU is
 /// identified but always <see cref="BootRouteStatus.ModelRoutePending"/>), only
 /// <see cref="BootloaderState.Unlocked"/> yields <see cref="BootRouteStatus.UnlockedRoute"/>, an undefined
 /// enum value is never interpreted as anything but unconfirmed, and an Android report is never used as a
@@ -195,7 +195,7 @@ public static class BootRouteAssessment
     /// Evaluates the route of <paramref name="identity"/>.
     /// <list type="bullet">
     /// <item>no identity (or no serial) yields <see cref="BootRouteStatus.PendingDevice"/>;</item>
-    /// <item>any model other than TB322FC / TB323FU / TB710FU yields <see cref="BootRouteStatus.UnsupportedModel"/>;</item>
+    /// <item>any model other than TB322FC / TB323FU / TB710FU / TB324ZC yields <see cref="BootRouteStatus.UnsupportedModel"/>;</item>
     /// <item>TB710FU yields <see cref="BootRouteStatus.ModelRoutePending"/> before any lock state is consulted;</item>
     /// <item>a confirmed <see cref="BootloaderState.Unlocked"/> yields
     /// <see cref="BootRouteStatus.UnlockedRoute"/>;</item>

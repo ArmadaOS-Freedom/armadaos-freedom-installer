@@ -193,6 +193,8 @@ public sealed class InternalInstallDeviceCheck
     private const string G4Product = "elden_prc_wifi";
     private const string Tb710fuModel = DeviceModelRoutes.Tb710fuModel;
     private const string Tb710fuProduct = "topaz_prc_wifi";
+    private const string WujiModel = "TB324ZC";
+    private const string WujiProduct = "wuji_prc_wifi";
 
     private static readonly Regex SerialPattern = new("^[A-Za-z0-9-]{1,64}$", RegexOptions.CultureInvariant);
     private static readonly TimeSpan RebootTimeout = TimeSpan.FromSeconds(10);
@@ -1058,8 +1060,8 @@ public sealed class InternalInstallDeviceCheck
     }
 
     /// <summary>
-    /// G4 accepts only its own product aliases; G5 accepts any non-G4 product; TB710FU accepts only its own
-    /// product aliases (<c>topaz_prc_wifi</c> or the model name itself).
+    /// G4 accepts only its own product aliases; G5 accepts any non-G4 product; TB710FU and TB324ZC accept only
+    /// their own product aliases or the model name itself.
     /// </summary>
     private static bool IsAcceptedProduct(string model, string product)
     {
@@ -1073,6 +1075,12 @@ public sealed class InternalInstallDeviceCheck
         {
             return string.Equals(product, Tb710fuModel, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(product, Tb710fuProduct, StringComparison.OrdinalIgnoreCase);
+        }
+
+        if (string.Equals(model, WujiModel, StringComparison.Ordinal))
+        {
+            return string.Equals(product, WujiModel, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(product, WujiProduct, StringComparison.OrdinalIgnoreCase);
         }
 
         var isG4Product = string.Equals(product, G4Model, StringComparison.OrdinalIgnoreCase)

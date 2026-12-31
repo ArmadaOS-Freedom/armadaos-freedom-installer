@@ -718,7 +718,7 @@ public sealed class DeviceTransport
         {
             var description = AndroidModelResolver.Describe(result.StandardOutput);
             throw new InvalidOperationException(
-                $"无法从设备 {serial} 的 getprop 输出确认受支持的型号（只接受 联想拯救者 Y700 四代（TB322FC）/ 联想拯救者 Y700 五代（TB323FU）/ 联想小新 Pad Pro GT（TB710FU）），拒绝继续。诊断：{description}");
+                $"无法从设备 {serial} 的 getprop 输出确认受支持的型号（只接受 联想拯救者 Y700 四代（TB322FC）/ 联想拯救者 Y700 五代（TB323FU）/ 小新 Pad Pro GT（TB710FU）/ 无极（TB324ZC）），拒绝继续。诊断：{description}");
         }
 
         // getprop runs inside Android, so it says nothing about fastboot accepting writes: always Unknown.
@@ -772,7 +772,7 @@ public sealed class DeviceTransport
         if (!DeviceProbe.IsSupportedModel(identity.Model))
         {
             throw new ArgumentException(
-                $"已确认的设备身份型号「{identity.Model}」不在支持列表（TB322FC / TB323FU / TB710FU）内，拒绝查询引导状态。",
+                $"已确认的设备身份型号「{identity.Model}」不在支持列表（TB322FC / TB323FU / TB710FU / TB324ZC）内，拒绝查询引导状态。",
                 nameof(identity));
         }
 

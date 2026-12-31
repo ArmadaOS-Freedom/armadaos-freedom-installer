@@ -43,7 +43,7 @@ v3 的描述符绑定恢复分区 UUID、安装 UUID、型号和载荷边界。�
 - 安装器和平板上的升级组件**不写槽位元数据、不选择槽位、不标记成功槽位**。Android 自己拥有活动、选中和成功槽位的唯一决定权；本仓库不实现也不修改任何引导程序或安全绕过。
 - 安装器在创建会话、上传、预处理、执行和验证重启之前校验该字段。缺失该字段、类型不是字符串或字符串不完全相同，都会在任何写入请求发出之前被拒绝。只读的 `info`、预检、状态查询和恢复资料导出不要求该字段，因此旧组件的已保存会话仍可查看；要执行升级则必须先更新平板上的升级组件。
 
-工厂空的非当前槽位只接收项目引导候选：它使用当前槽的原厂材料构建，不补齐该槽的 Android 系统，其原始零填充声明、Android 载荷和签名保持不变。此时两个候选仍使用同一份 Linux 载荷。机型范围为 TB322FC/TB323FU；TB710FU 的既有安装、维护和写入路线不因本策略改变。
+工厂空的非当前槽位只接收项目引导候选：它使用当前槽的原厂材料构建，不补齐该槽的 Android 系统，其原始零填充声明、Android 载荷和签名保持不变。此时两个候选仍使用同一份 Linux 载荷。机型范围为 TB322FC/TB323FU/TB324ZC；TB710FU 的既有安装、维护和写入路线不因本策略改变。
 
 对应代码：`OfflineUpdateBootPolicy` 定义唯一策略字符串，`OfflineUpdateTransfer` 在所有写入步骤前校验，`OfflineUpdateUiState` 据此禁用准备、执行和重启并提示只读状态。
 
@@ -58,10 +58,13 @@ TB322FC/TB323FU 的新系统双槽策略要求目标运行时二进制保留精�
 
 ## ARMADA_BOOT 磁盘启动机型
 
-`bootRecipe.linuxBootSource = "armada-boot-v1"` 只允许用于 TB322FC、TB323FU 和 TB710FU（`ArmadaBootModels`，
+`bootRecipe.linuxBootSource = "armada-boot-v1"` 只允许用于 TB322FC、TB323FU、TB324ZC 和 TB710FU（`ArmadaBootModels`，
 与 Freedom 能力表的 `disk_boot` 一致）。启动器从 `ARMADA_BOOT` 的 `/armada/boot/<型号>/` 读取签名清单、签名和机型 DTB，
-清单板号依次为 1、2、3；安装时校验 `ARMADA_BOOT` 镜像中的清单板号与安装包型号一致。统一包的 `armadaBootCapsules`
-同样只接受这三个型号，且型号必须在 `supportedModels` 内。
+清单板号依次为 1、2、3、4；安装时校验 `ARMADA_BOOT` 镜像中的清单板号与安装包型号一致。统一包的 `armadaBootCapsules`
+同样只接受这四个型号，且型号必须在 `supportedModels` 内。
+
+TB324ZC 同时保留原有 raw-Boot A/B 双槽更新路径。设备报告 `bootSource=armada_boot` 时使用磁盘启动路径；报告实际槽位
+或 `bootContext=legacy-controller` 时继续使用 raw-Boot 双槽路径。两条路径都必须匹配安装包型号、布局和运行时契约。
 
 TB710FU 只有 `ARMADA_BOOT` 这一条更新路径，没有旧的 raw-Boot 双槽更新：
 

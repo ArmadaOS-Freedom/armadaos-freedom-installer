@@ -161,10 +161,8 @@ public partial class MainWindow
             {
                 throw new LocalizedInvalidOperationException(M("Dynamic.OfflineUpdate.ErrorUnsupportedModel", LocalizeModelName(model)));
             }
-            // An ARMADA_BOOT-only model (TB710FU) has no raw Android Boot update path: a device that does not
-            // report the complete ARMADA_BOOT shape (bootSource=armada_boot, null slots, no selectedSlot; an
-            // install from before the disk boot) is refused here, with the rule the transfer applies again to
-            // every info/status document.
+            // The ARMADA_BOOT-only TB710FU model has no raw Android Boot update path. TB324ZC keeps the raw A/B
+            // route, so its ARMADA_BOOT report is accepted as one of the supported boot shapes.
             if (ArmadaBootModels.IsArmadaBootOnly(model.ToUpperInvariant())
                 && !OfflineUpdateTransfer.AcceptsBootReport(conn.DeviceInfo, model.ToUpperInvariant()))
             {
