@@ -24,6 +24,7 @@ public sealed class PackageContractTests
     private const string ModelA = "TB322FC";
     private const string ModelB = "TB323FU";
     private const string ModelTb710fu = "TB710FU";
+    private const string ModelWuji = "TB324ZC";
 
     private static readonly JsonSerializerOptions WriteOptions = new() { WriteIndented = true };
 
@@ -178,6 +179,24 @@ public sealed class PackageContractTests
             "compatible.soc");
         AssertRejected(
             ValidateMutated(ModelTb710fu, metadata => metadata["compatible"]!.AsObject()["device"] = "elden"),
+            "compatible.device");
+    }
+
+    [Fact]
+    public void Validate_Tb324zcPackageIsAcceptedWithItsOwnCompatiblePairOnly()
+    {
+        using (var fixture = new TempPackageDirectory())
+        {
+            PackageFixture.WritePackage(fixture.Path, ModelWuji);
+            var result = PackageReader.Validate(fixture.Path, ModelWuji);
+            Assert.True(result.IsValid, string.Join("; ", result.Reasons));
+        }
+
+        AssertRejected(
+            ValidateMutated(ModelWuji, metadata => metadata["compatible"]!.AsObject()["soc"] = "SM8750"),
+            "compatible.soc");
+        AssertRejected(
+            ValidateMutated(ModelWuji, metadata => metadata["compatible"]!.AsObject()["device"] = "baldur"),
             "compatible.device");
     }
 

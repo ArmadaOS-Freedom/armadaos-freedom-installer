@@ -23,6 +23,34 @@ public sealed class UpdatePackageDescriptorTests
     }
 
     [Fact]
+    public void WujiInstallDescriptor_AcceptsTheFourthSupportedModel()
+    {
+        UpdatePackageDescriptor descriptor = Parse(WujiBase());
+
+        descriptor.RequireOperation("TB324ZC", "install", "1.2.3");
+    }
+
+    [Fact]
+    public void WujiOfflineUpgrade_IsRejectedEvenWhenTheDescriptorDeclaresTheOperation()
+    {
+        JsonObject json = WujiBase();
+        json["operations"] = new JsonArray("install", "offline-upgrade");
+        JsonArray files = json["files"]!.AsArray();
+        foreach (int index in new[] { 4, 5 })
+        {
+            files[index]!["compression"] = "gzip";
+            files[index]!["expandedBytes"] = 2;
+            files[index]!["expandedSha256"] = H2;
+        }
+
+        UpdatePackageDescriptor descriptor = Parse(json);
+
+        Assert.Throws<InvalidDataException>(
+            () => descriptor.RequireOperation("TB324ZC", "offline-upgrade", "1.2.3"));
+        Assert.False(UpdatePackageDescriptor.SupportsOfflineUpgrade("TB324ZC"));
+    }
+
+    [Fact]
     public void PublicVerifyAndParse_RejectsSyntheticSignature()
     {
         byte[] json = Encoding.UTF8.GetBytes(Base().ToJsonString());
@@ -237,6 +265,15 @@ public sealed class UpdatePackageDescriptorTests
     }
 
     [Fact]
+    public void ArmadaBootCapsule_IsAcceptedForWuji()
+    {
+        JsonObject json = WujiBase();
+        json["armadaBootCapsules"] = new JsonObject { ["TB324ZC"] = Capsule() };
+
+        Parse(json);
+    }
+
+    [Fact]
     public void ArmadaBootCapsule_IsRejectedForAModelOutsideTheDiskBootTableOrThePackage()
     {
         AssertInvalid(json => json["armadaBootCapsules"] = new JsonObject { ["TB999XX"] = Capsule() });
@@ -377,6 +414,15 @@ public sealed class UpdatePackageDescriptorTests
             },
             ["recoveryManifests"] = new JsonObject(), ["deckySnapshot"] = null
         };
+        return json;
+    }
+
+    private static JsonObject WujiBase()
+    {
+        JsonObject json = Base();
+        json["supportedModels"]!.AsArray().Add("TB324ZC");
+        json["files"]!.AsArray().Add(File("manifests/TB324ZC.json", "manifest"));
+        json["modelManifests"]!["TB324ZC"] = "manifests/TB324ZC.json";
         return json;
     }
 

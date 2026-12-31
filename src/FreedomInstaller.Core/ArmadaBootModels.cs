@@ -10,9 +10,9 @@ namespace FreedomInstaller.Core;
 /// table (system_files/usr/lib/armada/updates/models.py: <c>disk_boot</c>, <c>DISK_BOOT_BOARDS</c>) and the
 /// kShimC board table (<c>/armada/boot/&lt;model&gt;/manifest.bin</c>).
 /// <para>
-/// TB710FU only has this path: it never takes the raw mirrored Boot update (no
-/// <see cref="LinuxRuntimeContract.RequiresMirrorMarker"/>), so its offline upgrade is accepted only from a
-/// device that reports <c>bootSource=armada_boot</c>.
+/// TB710FU and TB324ZC only have this path: neither takes the raw mirrored Boot update (no
+/// <see cref="LinuxRuntimeContract.RequiresMirrorMarker"/>), so offline upgrades for either are accepted only
+/// from a device that reports <c>bootSource=armada_boot</c>.
 /// </para>
 /// </summary>
 public static class ArmadaBootModels
@@ -22,11 +22,13 @@ public static class ArmadaBootModels
         ["TB322FC"] = 1,
         ["TB323FU"] = 2,
         ["TB710FU"] = 3,
+        ["TB324ZC"] = 4,
     };
 
     private static readonly HashSet<string> ArmadaBootOnly = new(StringComparer.Ordinal)
     {
         "TB710FU",
+        "TB324ZC",
     };
 
     /// <summary>True when the exact canonical <paramref name="model"/> has the ARMADA_BOOT disk boot.</summary>

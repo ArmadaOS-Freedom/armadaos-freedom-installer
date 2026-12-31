@@ -587,6 +587,7 @@ internal static class PackageFixture
 
         var isTB323FU = string.Equals(deviceModel, "TB323FU", StringComparison.OrdinalIgnoreCase);
         var isTB710FU = string.Equals(deviceModel, "TB710FU", StringComparison.OrdinalIgnoreCase);
+        var isTB324ZC = string.Equals(deviceModel, "TB324ZC", StringComparison.OrdinalIgnoreCase);
 
         var metadata = new Dictionary<string, object?>
         {
@@ -597,8 +598,8 @@ internal static class PackageFixture
             ["testOnly"] = true,
             ["compatible"] = new Dictionary<string, object?>
             {
-                ["soc"] = isTB323FU ? "SM8850" : isTB710FU ? "SM8650" : "SM8750",
-                ["device"] = isTB323FU ? "baldur" : isTB710FU ? "tb710fu" : "elden",
+                ["soc"] = isTB323FU || isTB324ZC ? "SM8850" : isTB710FU ? "SM8650" : "SM8750",
+                ["device"] = isTB323FU ? "baldur" : isTB710FU ? "tb710fu" : isTB324ZC ? "wuji" : "elden",
             },
             ["artifacts"] = new object[]
             {

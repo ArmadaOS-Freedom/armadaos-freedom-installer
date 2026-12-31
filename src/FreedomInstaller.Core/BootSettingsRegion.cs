@@ -20,6 +20,7 @@ internal static class BootSettingsRegion
         // Free value in kShimC's device_board enum; kShimC without TB710FU board support treats it as
         // unknown and boots the manifest defaults.
         "TB710FU" => 3,
+        "TB324ZC" => 4,
         _ => throw new InvalidDataException("No launcher settings profile for this model.")
     };
 
