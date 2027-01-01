@@ -7,6 +7,8 @@ body:
     id: description
     attributes:
       label: 功能建议 / Suggestion
-      description: 想解决什么问题，希望怎么改？What problem would this solve, and what change do you suggest?
+      description: >-
+        说明使用场景、现有困难、希望改变的行为，以及如何判断问题解决。
+        Describe the use case, current problem, desired behavior and how to tell whether the change works.
     validations:
       required: true
