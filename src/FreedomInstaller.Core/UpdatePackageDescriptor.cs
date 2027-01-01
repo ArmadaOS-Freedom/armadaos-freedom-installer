@@ -126,6 +126,7 @@ public sealed partial class UpdatePackageDescriptor
 
     private readonly HashSet<string> _supportedModels;
     private readonly HashSet<string> _operations;
+    private readonly HashSet<string> _manifestPaths;
     private readonly VersionTuple _minimumInstallerVersion;
 
     private UpdatePackageDescriptor(
@@ -134,6 +135,7 @@ public sealed partial class UpdatePackageDescriptor
         string version,
         HashSet<string> supportedModels,
         HashSet<string> operations,
+        HashSet<string> manifestPaths,
         VersionTuple minimumInstallerVersion)
     {
         Root = validatedRoot.Clone();
@@ -141,6 +143,7 @@ public sealed partial class UpdatePackageDescriptor
         Version = version;
         _supportedModels = supportedModels;
         _operations = operations;
+        _manifestPaths = manifestPaths;
         _minimumInstallerVersion = minimumInstallerVersion;
     }
 
@@ -212,8 +215,8 @@ public sealed partial class UpdatePackageDescriptor
         VersionTuple minimumInstallerVersion = ValidateVersionTuple(data["minimumInstallerVersion"], "minimumInstallerVersion");
         _ = ValidateVersionTuple(data["minimumUpdaterVersion"], "minimumUpdaterVersion");
 
-        HashSet<string> supportedModels = ValidateStringSet(data["supportedModels"], SupportedModelsSet, "supportedModels");
-        HashSet<string> operations = ValidateStringSet(data["operations"], OperationsSet, "operations");
+        HashSet<string> supportedModels = ValidateStringSet(data["supportedModels"], ModelIdRegex().IsMatch, "supportedModels");
+        HashSet<string> operations = ValidateStringSet(data["operations"], OperationsSet.Contains, "operations");
 
         (string archiveFileName, BigInteger archiveBytes) = ValidateArchiveMember(data["archive"], "archive", MaxArchiveBytes);
         if (!archiveFileName.EndsWith(".zip", StringComparison.Ordinal))
@@ -335,11 +338,11 @@ public sealed partial class UpdatePackageDescriptor
             throw new InvalidDataException("bundle.json must be an indexed manifest");
         }
 
-        ValidateManifestPaths(
-            supportedModels,
-            data["modelManifests"],
-            data["recoveryManifests"],
-            filesByPath);
+        // Paths and collisions belong to the shared archive. Only the selected model
+        // needs its own manifest references and boot material to be usable.
+        var paths = new HashSet<string>(StringComparer.Ordinal);
+        ValidateManifestIndex(data["modelManifests"], "modelManifests", supportedModels, paths);
+        ValidateManifestIndex(data["recoveryManifests"], "recoveryManifests", supportedModels, paths);
 
         if (operations.Contains("offline-upgrade"))
         {
@@ -354,7 +357,7 @@ public sealed partial class UpdatePackageDescriptor
 
         if (data.TryGetValue("armadaBootCapsules", out JsonElement bootCapsules))
         {
-            ValidateArmadaBootCapsules(bootCapsules, supportedModels);
+            ValidateCapsuleIndex(bootCapsules, supportedModels);
         }
 
         ValidateDeckySnapshot(data["deckySnapshot"]);
@@ -369,12 +372,14 @@ public sealed partial class UpdatePackageDescriptor
             version,
             supportedModels,
             operations,
+            filesByPath.Where(file => file.Value.Role == "manifest")
+                .Select(file => file.Key).ToHashSet(StringComparer.Ordinal),
             minimumInstallerVersion);
     }
 
     public void RequireOperation(string model, string operation, string installerVersion)
     {
-        if (model is null || !_supportedModels.Contains(model))
+        if (model is null || !SupportedModelsSet.Contains(model) || !_supportedModels.Contains(model))
         {
             throw new InvalidDataException("model is not supported by this package");
         }
@@ -390,6 +395,14 @@ public sealed partial class UpdatePackageDescriptor
             throw new InvalidDataException("offline-upgrade is not supported for this model");
         }
 
+        RequireManifest("modelManifests", model, required: true);
+        RequireManifest("recoveryManifests", model, required: false);
+        if (Root.TryGetProperty("armadaBootCapsules", out var capsules)
+            && capsules.TryGetProperty(model, out var capsule))
+        {
+            ValidateBootCapsule(model, capsule);
+        }
+
         if (installerVersion is null)
         {
             throw new InvalidDataException("at least one installer or updater version is required");
@@ -402,7 +415,7 @@ public sealed partial class UpdatePackageDescriptor
         }
     }
 
-    private static void ValidateArmadaBootCapsules(JsonElement element, HashSet<string> supportedModels)
+    private static void ValidateCapsuleIndex(JsonElement element, HashSet<string> supportedModels)
     {
         if (element.ValueKind != JsonValueKind.Object || !element.EnumerateObject().Any())
         {
@@ -411,19 +424,27 @@ public sealed partial class UpdatePackageDescriptor
 
         foreach (JsonProperty property in element.EnumerateObject())
         {
-            if (!ArmadaBootModels.HasDiskBoot(property.Name) || !supportedModels.Contains(property.Name))
+            if (!supportedModels.Contains(property.Name))
             {
                 throw new InvalidDataException($"invalid boot capsule model {property.Name}");
             }
-
-            string field = $"armadaBootCapsules.{property.Name}";
-            Dictionary<string, JsonElement> capsule = RequireExactObject(
-                property.Value, BootCapsuleKeys,
-                $"{field} must contain exactly board.dtb, manifest.bin, and manifest.sig");
-            ValidateCapsuleBase64(capsule["board.dtb"], $"{field}.board.dtb", 1, 256 * 1024);
-            ValidateCapsuleBase64(capsule["manifest.bin"], $"{field}.manifest.bin", 160, 160);
-            ValidateCapsuleBase64(capsule["manifest.sig"], $"{field}.manifest.sig", 8, 72);
         }
+    }
+
+    private static void ValidateBootCapsule(string model, JsonElement element)
+    {
+        if (!ArmadaBootModels.HasDiskBoot(model))
+        {
+            throw new InvalidDataException($"invalid boot capsule model {model}");
+        }
+
+        string field = $"armadaBootCapsules.{model}";
+        Dictionary<string, JsonElement> capsule = RequireExactObject(
+            element, BootCapsuleKeys,
+            $"{field} must contain exactly board.dtb, manifest.bin, and manifest.sig");
+        ValidateCapsuleBase64(capsule["board.dtb"], $"{field}.board.dtb", 1, 256 * 1024);
+        ValidateCapsuleBase64(capsule["manifest.bin"], $"{field}.manifest.bin", 160, 160);
+        ValidateCapsuleBase64(capsule["manifest.sig"], $"{field}.manifest.sig", 8, 72);
     }
 
     private static void ValidateCapsuleBase64(JsonElement element, string field, int minimum, int maximum)
@@ -552,9 +573,12 @@ public sealed partial class UpdatePackageDescriptor
             BigInteger.Parse(parts[2], CultureInfo.InvariantCulture));
     }
 
+    [GeneratedRegex(@"\A[A-Za-z0-9][A-Za-z0-9._-]*\z", RegexOptions.CultureInvariant)]
+    private static partial Regex ModelIdRegex();
+
     private static HashSet<string> ValidateStringSet(
         JsonElement element,
-        HashSet<string> allowed,
+        Func<string, bool> allowed,
         string field)
     {
         if (element.ValueKind != JsonValueKind.Array || element.GetArrayLength() == 0)
@@ -567,7 +591,7 @@ public sealed partial class UpdatePackageDescriptor
         {
             if (item.ValueKind != JsonValueKind.String
                 || item.GetString() is not string str
-                || !allowed.Contains(str))
+                || !allowed(str))
             {
                 throw new InvalidDataException($"{field} must be a nonempty list of supported values");
             }
@@ -649,70 +673,42 @@ public sealed partial class UpdatePackageDescriptor
         return value;
     }
 
-    private static void ValidateManifestPaths(
-        HashSet<string> supportedModels,
-        JsonElement modelManifestsElement,
-        JsonElement recoveryManifestsElement,
-        Dictionary<string, FileRecord> filesByPath)
+    private static void ValidateManifestIndex(
+        JsonElement index, string field, HashSet<string> supportedModels, HashSet<string> paths)
     {
-        Dictionary<string, JsonElement> manifests = RequireExactObject(
-            modelManifestsElement,
-            supportedModels,
-            "modelManifests must have exactly the supportedModels keys");
-
-        if (recoveryManifestsElement.ValueKind != JsonValueKind.Object)
+        if (index.ValueKind != JsonValueKind.Object)
         {
-            throw new InvalidDataException("recoveryManifests must be an object keyed by a subset of supportedModels");
+            throw new InvalidDataException($"{field} must be an object");
         }
 
-        Dictionary<string, JsonElement> recovery = new(StringComparer.Ordinal);
-        foreach (JsonProperty prop in recoveryManifestsElement.EnumerateObject())
+        foreach (var entry in index.EnumerateObject())
         {
-            if (!supportedModels.Contains(prop.Name) || !recovery.TryAdd(prop.Name, prop.Value))
+            if (!supportedModels.Contains(entry.Name))
             {
-                throw new InvalidDataException("recoveryManifests must be an object keyed by a subset of supportedModels");
+                throw new InvalidDataException($"{field} contains an undeclared model {entry.Name}");
             }
-        }
 
-        HashSet<string> modelPathsSet = ValidateManifestGroup("modelManifests", manifests, filesByPath);
-        HashSet<string> recoveryPathsSet = ValidateManifestGroup("recoveryManifests", recovery, filesByPath);
-
-        if (modelPathsSet.Overlaps(recoveryPathsSet))
-        {
-            throw new InvalidDataException("model and recovery manifest paths must be distinct");
+            string path = ValidatePortablePath(entry.Value, $"{field}.{entry.Name}");
+            if (!paths.Add(path))
+            {
+                throw new InvalidDataException("model and recovery manifest paths must be distinct");
+            }
         }
     }
 
-    private static HashSet<string> ValidateManifestGroup(
-        string field,
-        Dictionary<string, JsonElement> group,
-        Dictionary<string, FileRecord> filesByPath)
+    private void RequireManifest(string field, string model, bool required)
     {
-        List<string> paths = new(group.Count);
-        foreach ((string model, JsonElement pathElement) in group)
+        if (!Root.GetProperty(field).TryGetProperty(model, out var value))
         {
-            if (pathElement.ValueKind != JsonValueKind.String
-                || pathElement.GetString() is not string path
-                || !filesByPath.TryGetValue(path, out FileRecord record))
-            {
-                throw new InvalidDataException($"{field}.{model} must reference an indexed file");
-            }
-
-            if (!string.Equals(record.Role, "manifest", StringComparison.Ordinal))
-            {
-                throw new InvalidDataException($"{field}.{model} must reference a manifest file");
-            }
-
-            paths.Add(path);
+            if (required)
+                throw new InvalidDataException($"{field}.{model} is missing");
+            return;
         }
 
-        HashSet<string> uniquePaths = new(paths, StringComparer.Ordinal);
-        if (uniquePaths.Count != paths.Count)
+        if (!_manifestPaths.Contains(value.GetString()!))
         {
-            throw new InvalidDataException($"{field} paths must be distinct");
+            throw new InvalidDataException($"{field}.{model} must reference an indexed manifest file");
         }
-
-        return uniquePaths;
     }
 
     private static void ValidateDeckySnapshot(JsonElement element)
