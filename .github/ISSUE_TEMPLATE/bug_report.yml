@@ -32,8 +32,8 @@ body:
     attributes:
       label: 问题描述 / Problem
       description: >-
-        写明出错的步骤、复现方式、预期和实际结果。对外分享诊断包、日志或截图前，移除序列号、本机路径和凭据。
-        Include the failing step, reproduction steps, expected and actual results. Remove serial numbers, local paths and credentials from diagnostic bundles, logs and screenshots before uploading.
+        写明出错的步骤、复现方式、预期和实际结果。如有相关安装日志或截图，请一并附上。对外分享诊断包、日志或截图前，移除序列号、本机路径和凭据。
+        Include the failing step, reproduction steps, expected and actual results. Attach relevant installer logs or screenshots if available. Remove serial numbers, local paths and credentials from diagnostic bundles, logs and screenshots before uploading.
     validations:
       required: true
 

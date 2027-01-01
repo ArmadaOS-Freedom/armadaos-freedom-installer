@@ -38,7 +38,7 @@ ArmadaOS Freedom 安装助手是 [ArmadaOS Freedom](https://github.com/ArmadaOS-
 
 ## 开发
 
-提交改动前请阅读[组织贡献指南](https://github.com/ArmadaOS-Freedom/.github/blob/main/CONTRIBUTING.zh-CN.md)和[本仓自审与验证指引](AGENTS.md)。
+提交改动前请阅读[ArmadaOS Freedom 贡献指南](https://github.com/ArmadaOS-Freedom/armadaos-freedom/blob/main/CONTRIBUTING.zh-CN.md)和[本仓自审与验证指引](AGENTS.md)。
 
 <details>
 <summary>从源码构建</summary>

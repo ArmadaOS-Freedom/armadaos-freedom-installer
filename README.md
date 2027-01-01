@@ -38,7 +38,7 @@ Prepare the installer for your computer and the matching system package, which i
 
 ## Development
 
-Before submitting changes, read the [organization contribution guide](https://github.com/ArmadaOS-Freedom/.github/blob/main/CONTRIBUTING.md) and [this repository’s review and verification instructions](AGENTS.md).
+Before submitting changes, read the [ArmadaOS Freedom contribution guide](https://github.com/ArmadaOS-Freedom/armadaos-freedom/blob/main/CONTRIBUTING.md) and [this repository’s review and verification instructions](AGENTS.md).
 
 <details>
 <summary>Building from source</summary>
