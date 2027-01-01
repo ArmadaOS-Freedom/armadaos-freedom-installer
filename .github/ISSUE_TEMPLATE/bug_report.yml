@@ -31,7 +31,9 @@ body:
     id: description
     attributes:
       label: 问题描述 / Problem
-      description: 在哪一步出错、复现步骤，附安装日志或截图，公开上传前请检查诊断包、日志及截图的原始序列号、本机路径、凭据，含敏感信息只私下分享。Which step failed and how to reproduce; attach the installer log or screenshots; before uploading publicly, check the diagnostic bundle, logs and screenshots for original serial numbers, local paths and credentials, and share anything sensitive only privately.
+      description: >-
+        写明出错的步骤、复现方式、预期和实际结果。对外分享诊断包、日志或截图前，移除序列号、本机路径和凭据。
+        Include the failing step, reproduction steps, expected and actual results. Remove serial numbers, local paths and credentials from diagnostic bundles, logs and screenshots before uploading.
     validations:
       required: true
 
@@ -39,6 +41,8 @@ body:
     id: ai-disclosure
     attributes:
       label: AI 使用情况 / AI usage
-      description: 工具＋模型名称；未使用填“未使用”。Tool + model name, or None.
+      description: >-
+        填写工具和已知模型。没有使用时注明未使用，模型未知时注明未知。
+        List the tools and known models. Say if no AI was used or if the model is unknown.
     validations:
       required: true

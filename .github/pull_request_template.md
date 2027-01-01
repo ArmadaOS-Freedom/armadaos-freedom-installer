@@ -1,6 +1,14 @@
-<!-- 先提 issue，再在这里关联。写 `Fixes #编号`（或 Closes、Resolves）；只写 `#编号` 不算关联，“Linked issue”检查会失败。
-     Open an issue first and link it here with `Fixes #123` (or Closes/Resolves). A bare `#123` does not link, and the "Linked issue" check fails. -->
+<!-- 关联实际处理的 Issue，使用 `Fixes #123` 或 `Fixes ArmadaOS-Freedom/仓库名#123`。关联会由 Linked issue 检查验证。
+     Link the issue you address with `Fixes #123` or `Fixes ArmadaOS-Freedom/repository#123` for another repository in this organization. -->
 
 Fixes #
 
-<!-- 改了什么、为什么改、怎么测试的。What changed, why, and how it was tested. -->
+## 改动 / Changes
+
+<!-- 说明改了什么、为什么改、影响的功能或平台。 Describe the change, rationale and affected features or platforms. -->
+
+## 验证 / Verification
+
+<!-- 列出实际检查、结果和跳过项，区分构建与真机。 List checks run, results and gaps. Distinguish builds from device testing. -->
+
+<!-- 按 AGENTS.md 自审完整差异并复查公开附件，保留实际作者和上游来源。 Follow AGENTS.md, review public attachments and preserve human authorship and upstream credit. -->
