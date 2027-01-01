@@ -212,8 +212,14 @@ public sealed partial class UpdatePackageDescriptor
         VersionTuple minimumInstallerVersion = ValidateVersionTuple(data["minimumInstallerVersion"], "minimumInstallerVersion");
         _ = ValidateVersionTuple(data["minimumUpdaterVersion"], "minimumUpdaterVersion");
 
-        HashSet<string> supportedModels = ValidateStringSet(data["supportedModels"], SupportedModelsSet, "supportedModels");
         HashSet<string> operations = ValidateStringSet(data["operations"], OperationsSet, "operations");
+        bool offline = operations.Contains("offline-upgrade");
+        HashSet<string> supportedModels = ValidateStringSet(data["supportedModels"], SupportedModelsSet,
+            "supportedModels", allowCompanions: offline);
+        if (offline && !supportedModels.Overlaps(OfflineUpgradeModelsSet))
+        {
+            throw new InvalidDataException("offline-upgrade requires a supported target model");
+        }
 
         (string archiveFileName, BigInteger archiveBytes) = ValidateArchiveMember(data["archive"], "archive", MaxArchiveBytes);
         if (!archiveFileName.EndsWith(".zip", StringComparison.Ordinal))
@@ -374,7 +380,7 @@ public sealed partial class UpdatePackageDescriptor
 
     public void RequireOperation(string model, string operation, string installerVersion)
     {
-        if (model is null || !_supportedModels.Contains(model))
+        if (model is null || !SupportedModelsSet.Contains(model) || !_supportedModels.Contains(model))
         {
             throw new InvalidDataException("model is not supported by this package");
         }
@@ -411,7 +417,8 @@ public sealed partial class UpdatePackageDescriptor
 
         foreach (JsonProperty property in element.EnumerateObject())
         {
-            if (!ArmadaBootModels.HasDiskBoot(property.Name) || !supportedModels.Contains(property.Name))
+            if (!supportedModels.Contains(property.Name)
+                || (SupportedModelsSet.Contains(property.Name) && !ArmadaBootModels.HasDiskBoot(property.Name)))
             {
                 throw new InvalidDataException($"invalid boot capsule model {property.Name}");
             }
@@ -552,10 +559,15 @@ public sealed partial class UpdatePackageDescriptor
             BigInteger.Parse(parts[2], CultureInfo.InvariantCulture));
     }
 
+    // Match the system updater's model ID grammar. Only RequireOperation selects a target.
+    [GeneratedRegex(@"\A[A-Za-z0-9][A-Za-z0-9._-]*\z")]
+    private static partial Regex CompanionId();
+
     private static HashSet<string> ValidateStringSet(
         JsonElement element,
         HashSet<string> allowed,
-        string field)
+        string field,
+        bool allowCompanions = false)
     {
         if (element.ValueKind != JsonValueKind.Array || element.GetArrayLength() == 0)
         {
@@ -567,7 +579,7 @@ public sealed partial class UpdatePackageDescriptor
         {
             if (item.ValueKind != JsonValueKind.String
                 || item.GetString() is not string str
-                || !allowed.Contains(str))
+                || (!allowed.Contains(str) && !(allowCompanions && CompanionId().IsMatch(str))))
             {
                 throw new InvalidDataException($"{field} must be a nonempty list of supported values");
             }
@@ -701,6 +713,13 @@ public sealed partial class UpdatePackageDescriptor
             if (!string.Equals(record.Role, "manifest", StringComparison.Ordinal))
             {
                 throw new InvalidDataException($"{field}.{model} must reference a manifest file");
+            }
+
+            if (field == "modelManifests" && (path == "bundle.json"
+                || (path.StartsWith("models/", StringComparison.Ordinal)
+                    && !path.StartsWith($"models/{model}/", StringComparison.Ordinal))))
+            {
+                throw new InvalidDataException($"{field}.{model} must reference its own manifest");
             }
 
             paths.Add(path);

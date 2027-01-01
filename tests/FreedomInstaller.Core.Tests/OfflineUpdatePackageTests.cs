@@ -28,6 +28,18 @@ public sealed partial class OfflineUpdatePackageTests : IDisposable
     public OfflineUpdatePackageTests() => Directory.CreateDirectory(root);
     public void Dispose() => Directory.Delete(root, true);
 
+    [Fact]
+    public async Task MixedArchiveRequiresManifestForActualTarget()
+    {
+        var work = Directory.CreateDirectory(Path.Combine(root, "mixed-work")).FullName;
+        var good = new Case(Path.Combine(root, "mixed"), futureCompanion: true);
+        using var imported = await Import(good.ArchivePath, Model, "1.0.0", work, good.Verify);
+        Assert.Equal(Model, imported.DeviceModel);
+        var wrong = new Case(Path.Combine(root, "wrong"), manifestModel: "TB999XX", futureCompanion: true);
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            Import(wrong.ArchivePath, Model, "1.0.0", work, wrong.Verify));
+    }
+
     [LinuxFact]
     public async Task WorkRootBelowLinkedAncestorUsesPhysicalStageAndCleansOnlyThatStage()
     {
@@ -224,7 +236,8 @@ public sealed partial class OfflineUpdatePackageTests : IDisposable
     {
         internal Case(string directory, int splitCount = 0, string operation = "offline-upgrade", bool wrongKey = false,
             string deviceModel = OfflineUpdatePackageTests.Model, byte[]? rootPayload = null,
-            bool includeRecoveryManifests = true, Action<JsonObject>? mutateDescriptor = null)
+            bool includeRecoveryManifests = true, Action<JsonObject>? mutateDescriptor = null,
+            string? manifestModel = null, bool futureCompanion = false)
         {
             var Model = deviceModel;
             Directory.CreateDirectory(directory);
@@ -232,10 +245,13 @@ public sealed partial class OfflineUpdatePackageTests : IDisposable
             Entries = new Dictionary<string, byte[]>
             {
                 ["bundle.json"] = "{}"u8.ToArray(),
-                [$"models/{Model}/package.json"] = "{ }"u8.ToArray(),
+                [$"models/{Model}/package.json"] = JsonSerializer.SerializeToUtf8Bytes(
+                    new { deviceModel = manifestModel ?? Model }),
                 ["images/linux-root.img.gz"] = Gzip(rootPayload ?? "expanded-root"u8.ToArray()),
                 ["images/linux-boot.img.gz"] = Gzip("expanded-boot"u8.ToArray())
             };
+            if (futureCompanion)
+                Entries["models/TB999XX/package.json"] = JsonSerializer.SerializeToUtf8Bytes(new { deviceModel = "TB999XX" });
             if (includeRecoveryManifests)
                 Entries[$"recovery/{Model}/package.json"] = "{}"u8.ToArray();
             using (var stream = File.Create(ArchivePath))
@@ -297,6 +313,11 @@ public sealed partial class OfflineUpdatePackageTests : IDisposable
                 ["recoveryManifests"] = includeRecoveryManifests && operation == "offline-upgrade"
                     ? new JsonObject { [Model] = $"recovery/{Model}/package.json" } : new JsonObject(),
                 ["deckySnapshot"] = null };
+            if (futureCompanion)
+            {
+                json["supportedModels"]!.AsArray().Add("TB999XX");
+                json["modelManifests"]!["TB999XX"] = "models/TB999XX/package.json";
+            }
             mutateDescriptor?.Invoke(json);
             DescriptorBytes = Encoding.UTF8.GetBytes(" \r\n" + json.ToJsonString() + "\n\t ");
             using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);

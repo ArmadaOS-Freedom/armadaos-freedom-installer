@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Security.Cryptography;
+using System.Text.Json;
 
 namespace FreedomInstaller.Core;
 
@@ -175,6 +176,16 @@ public static partial class PackageImporter
                 WriteBoundedStageFile(descriptorPath, descriptorBytes, token);
                 WriteBoundedStageFile(signaturePath, signatureBytes, token);
                 StageVerifiedOfflinePayload(stream, descriptor, payloadDirectory, token);
+                // Only the descriptor and root image reach the tablet. Verify the selected
+                // manifest's identity here while the complete signed archive is available.
+                var manifestPath = descriptor.Root.GetProperty("modelManifests")
+                    .GetProperty(normalizedModel).GetString()!;
+                var manifestBytes = ReadBoundedRegularFile(
+                    ResolveSafePayloadTargetPath(payloadDirectory, manifestPath), MaxBundleIndexBytes, token);
+                using var manifest = ParseStrictJsonObject(manifestBytes, manifestPath);
+                if (!manifest.RootElement.TryGetProperty("deviceModel", out var deviceModel)
+                    || deviceModel.ValueKind != JsonValueKind.String || deviceModel.GetString() != normalizedModel)
+                    throw new InvalidDataException($"升级包型号清单与目标设备 {normalizedModel} 不匹配。");
                 token.ThrowIfCancellationRequested();
 
                 stream.Dispose();

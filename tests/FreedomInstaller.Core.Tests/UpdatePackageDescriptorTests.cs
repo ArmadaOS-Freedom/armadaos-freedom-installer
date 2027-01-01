@@ -380,6 +380,31 @@ public sealed class UpdatePackageDescriptorTests
         return json;
     }
 
+    [Fact]
+    public void FutureCompanionIsNeverATarget()
+    {
+        var json = OfflineBase();
+        json["operations"]!.AsArray().Add("install");
+        json["supportedModels"]!.AsArray().Add("TB999XX");
+        json["modelManifests"]!["TB999XX"] = "models/TB999XX/package.json";
+        json["files"]!.AsArray().Add(File("models/TB999XX/package.json", "manifest"));
+        json["files"]!.AsArray().Add(File("recovery/future.json", "manifest"));
+        json["recoveryManifests"]!["TB999XX"] = "recovery/future.json";
+        json["armadaBootCapsules"] = new JsonObject { ["TB999XX"] = Capsule() };
+        var descriptor = Parse(json);
+        descriptor.RequireOperation("TB322FC", "offline-upgrade", "1.2.3");
+        foreach (string operation in new[] { "install", "offline-upgrade" })
+            Assert.Throws<InvalidDataException>(() => descriptor.RequireOperation("TB999XX", operation, "1.2.3"));
+
+        foreach (string path in new[] { "bundle.json", "missing.json", "models/TB999XX/package.json" })
+        {
+            json["modelManifests"]!["TB322FC"] = path;
+            Assert.Throws<InvalidDataException>(() => Parse(json));
+        }
+        json["modelManifests"]!.AsObject().Remove("TB322FC");
+        Assert.Throws<InvalidDataException>(() => Parse(json));
+    }
+
     private static JsonObject OfflineBase()
     {
         JsonObject json = Base();

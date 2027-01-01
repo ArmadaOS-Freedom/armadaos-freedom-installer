@@ -206,7 +206,7 @@ public sealed partial class OfflineUpdatePackageTests
         // TB710FU takes the offline upgrade only on ARMADA_BOOT; its recovery export must save and validate like
         // the Y700 ones, or the upgrade would stop between prepare and execute.
         const string model = "TB710FU";
-        var c = new Case(Path.Combine(root, "load-tb710fu"), deviceModel: model);
+        var c = new Case(Path.Combine(root, "load-tb710fu"), deviceModel: model, mutateDescriptor: AddDiskCapsule);
         var work = Directory.CreateDirectory(Path.Combine(root, "load-work-tb710fu")).FullName;
         var recWork = Directory.CreateDirectory(Path.Combine(root, "load-rec-tb710fu")).FullName;
         using var imported = await Import(c.ArchivePath, model, "0.8.0", work, c.Verify);

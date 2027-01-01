@@ -61,7 +61,12 @@ TB322FC/TB323FU 的新系统双槽策略要求目标运行时二进制保留精�
 `bootRecipe.linuxBootSource = "armada-boot-v1"` 只允许用于 TB322FC、TB323FU 和 TB710FU（`ArmadaBootModels`，
 与 Freedom 能力表的 `disk_boot` 一致）。启动器从 `ARMADA_BOOT` 的 `/armada/boot/<型号>/` 读取签名清单、签名和机型 DTB，
 清单板号依次为 1、2、3；安装时校验 `ARMADA_BOOT` 镜像中的清单板号与安装包型号一致。统一包的 `armadaBootCapsules`
-同样只接受这三个型号，且型号必须在 `supportedModels` 内。
+只能引用 `supportedModels` 内的型号。
+
+声明 `offline-upgrade` 的通用包允许附带当前安装器尚未识别的其他型号。所有条目仍须通过格式、路径与完整性检查。
+未知型号不能作为操作目标。导入时，目标型号必须在本地支持列表和签名包中，其索引指向的机型清单必须存在，
+且 `deviceModel` 必须精确匹配。磁盘启动设备还须有本机的启动材料，其他型号的材料不能替代。
+旧式双槽设备继续使用原有升级路径。
 
 TB710FU 只有 `ARMADA_BOOT` 这一条更新路径，没有旧的 raw-Boot 双槽更新：
 

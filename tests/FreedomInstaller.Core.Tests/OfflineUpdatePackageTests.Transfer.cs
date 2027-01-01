@@ -95,10 +95,48 @@ public sealed partial class OfflineUpdatePackageTests
             m.Contains("partition", StringComparison.OrdinalIgnoreCase));
     }
 
+    private static void AddDiskCapsule(JsonObject descriptor)
+    {
+        string model = descriptor["supportedModels"]![0]!.GetValue<string>();
+        descriptor["armadaBootCapsules"] = new JsonObject
+        {
+            [model] = new JsonObject
+            {
+                ["board.dtb"] = Convert.ToBase64String(new byte[64]),
+                ["manifest.bin"] = Convert.ToBase64String(new byte[160]),
+                ["manifest.sig"] = Convert.ToBase64String(new byte[72]),
+            }
+        };
+    }
+
+    [Fact]
+    public async Task MissingLocalDiskCapsuleStopsBeforeBegin()
+    {
+        var c = new Case(Path.Combine(root, "no-capsule"), futureCompanion: true, mutateDescriptor: json =>
+        {
+            AddDiskCapsule(json);
+            var capsules = json["armadaBootCapsules"]!.AsObject();
+            capsules["TB999XX"] = capsules[Model]!.DeepClone();
+            capsules.Remove(Model);
+        });
+        var work = Directory.CreateDirectory(Path.Combine(root, "no-capsule-work")).FullName;
+        using var imported = await Import(c.ArchivePath, Model, "0.8.0", work, c.Verify);
+        var server = new FakeDeviceServer(Model, c.DescriptorBytes, c.Entries["images/linux-root.img.gz"], [1, 2], [3, 4])
+        {
+            ArmadaBoot = true,
+        };
+        await using var client = server.CreateClient();
+        var transfer = new OfflineUpdateTransfer(client);
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() =>
+            transfer.CreateSessionAsync(imported, (_, _) => Task.CompletedTask));
+        Assert.Contains("ARMADA_BOOT", error.Message);
+        Assert.Equal(0, server.BeginCalls);
+    }
+
     [Fact]
     public async Task Transfer_ArmadaBootUsesNullSlotsWithoutSelectedSlot()
     {
-        var c = new Case(Path.Combine(root, "armada01"));
+        var c = new Case(Path.Combine(root, "armada01"), mutateDescriptor: AddDiskCapsule);
         var work = Directory.CreateDirectory(Path.Combine(root, "armada01-work")).FullName;
         using var imported = await Import(c.ArchivePath, Model, "0.8.0", work, c.Verify);
         var server = new FakeDeviceServer(Model, c.DescriptorBytes, c.Entries["images/linux-root.img.gz"], [1, 2], [3, 4])
@@ -125,7 +163,7 @@ public sealed partial class OfflineUpdatePackageTests
     [Fact]
     public async Task Transfer_Tb710fuOnArmadaBootIsAccepted()
     {
-        var c = new Case(Path.Combine(root, "tb710fu-disk"), deviceModel: "TB710FU");
+        var c = new Case(Path.Combine(root, "tb710fu-disk"), deviceModel: "TB710FU", mutateDescriptor: AddDiskCapsule);
         var work = Directory.CreateDirectory(Path.Combine(root, "tb710fu-disk-work")).FullName;
         using var imported = await Import(c.ArchivePath, "TB710FU", "0.8.0", work, c.Verify);
         var server = new FakeDeviceServer("TB710FU", c.DescriptorBytes, c.Entries["images/linux-root.img.gz"], [1, 2], [3, 4])

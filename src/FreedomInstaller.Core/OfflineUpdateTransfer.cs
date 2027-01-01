@@ -123,6 +123,7 @@ public sealed class OfflineUpdateTransfer
         var signature = ReadBoundedFile(package.SignaturePath, GetStage(package), MaxSignatureBytes, token);
         var infoJson = await _client.GetInfoAsync(token).ConfigureAwait(false);
         var info = ValidateInfo(infoJson, package.DeviceModel, spec.MinimumUpdaterVersion, null);
+        RequireBootMaterials(infoJson, package);
         // Creating a session starts the upload/prepare flow, so it is the
         // first mutating step and must prove the no-slot-control boot policy.
         RequireNoSlotControlBootPolicy(infoJson);
@@ -146,6 +147,7 @@ public sealed class OfflineUpdateTransfer
         var spec = VerifyPackage(package, normalized, token);
         var infoJson = await _client.GetInfoAsync(token).ConfigureAwait(false);
         _ = ValidateInfo(infoJson, normalized.DeviceModel, spec.MinimumUpdaterVersion, normalized.RecoveryPartUuid);
+        RequireBootMaterials(infoJson, package);
         // Upload, seal and prepare are mutating: never run them against a
         // helper that may still control Android's active/selected slot.
         RequireNoSlotControlBootPolicy(infoJson);
@@ -227,6 +229,7 @@ public sealed class OfflineUpdateTransfer
         var spec = VerifyPackage(package, normalized, token);
         var infoJson = await _client.GetInfoAsync(token).ConfigureAwait(false);
         _ = ValidateInfo(infoJson, normalized.DeviceModel, spec.MinimumUpdaterVersion, normalized.RecoveryPartUuid);
+        RequireBootMaterials(infoJson, package);
         // Execution writes both physical boot candidates; it must never run
         // under a helper that still controls the Android slot state.
         RequireNoSlotControlBootPolicy(infoJson);
@@ -461,6 +464,18 @@ public sealed class OfflineUpdateTransfer
         token.ThrowIfCancellationRequested();
         if (stream.ReadByte() != -1) throw new InvalidDataException("文件超过允许长度。");
         return result;
+    }
+
+    private static void RequireBootMaterials(JsonElement info, ImportedUpdatePackage package)
+    {
+        bool disk = info.TryGetProperty("bootSource", out var source)
+            && source.ValueKind == JsonValueKind.String && source.GetString() == "armada_boot";
+        bool hasCapsule = package.Descriptor.Root.TryGetProperty("armadaBootCapsules", out var capsules)
+            && capsules.TryGetProperty(package.DeviceModel, out _);
+        if (disk != hasCapsule)
+            throw new InvalidDataException(disk
+                ? $"升级包缺少 {package.DeviceModel} 的 ARMADA_BOOT 启动材料。"
+                : "此机型的升级材料要求设备已使用 ARMADA_BOOT。");
     }
 
     private static DeviceInfo ValidateInfo(JsonElement info, string model, Version minimum, string? expectedUuid)
