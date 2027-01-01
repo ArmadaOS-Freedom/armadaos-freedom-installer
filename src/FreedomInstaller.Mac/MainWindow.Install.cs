@@ -498,7 +498,7 @@ public partial class MainWindow
         SetText(InternalInstallCheckProgressText, "Dynamic.InternalInstall.Check.Progress.Completed");
         if (HasCheckedDevice)
         {
-            SetText(InternalInstallRouteText, "Dynamic.InternalInstall.Check.RoutePassed");
+            SetText(InternalInstallRouteText, UiText.InternalInstallRouteKey(identity?.Model));
             SetText(InternalInstallCheckStatusText, "Dynamic.InternalInstall.Check.Passed");
             return;
         }

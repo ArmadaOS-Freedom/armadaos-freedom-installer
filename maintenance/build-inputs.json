@@ -170,6 +170,51 @@
       "path": "vendor/qualcomm/g5/abl_gbl_capable.img"
     },
     {
+      "bytes": 12088,
+      "sha256": "895989f0c14e56905fa44e94264936474dcf01575b6853a48f10d1e5c3f62396",
+      "path": "vendor/qualcomm/tb324zc/multi_image.mbn"
+    },
+    {
+      "bytes": 12088,
+      "sha256": "a98c7ae167f5d0daf947dc707e3c3679ea438f30ea6ebc510edf15655a14d223",
+      "path": "vendor/qualcomm/tb324zc/multi_image_qti.mbn"
+    },
+    {
+      "bytes": 315384,
+      "sha256": "1bde8d021431e40a25ce518b258933abba19262c7c382235db035000e2d521cc",
+      "path": "vendor/qualcomm/tb324zc/prog_firehose_ddr.elf"
+    },
+    {
+      "bytes": 564,
+      "sha256": "433749ae084aa0f1b4016b29619b0b0c377d4b2cd22d8a48b423ca6d9cbc83ca",
+      "path": "vendor/qualcomm/tb324zc/qsahara_device_programmer.xml"
+    },
+    {
+      "bytes": 4864,
+      "sha256": "d7dc67ddd77332e558d14b7acb82bc42e1be66a07786403c96b655f46d019636",
+      "path": "vendor/qualcomm/tb324zc/sequencer_ram.elf"
+    },
+    {
+      "bytes": 203840,
+      "sha256": "1afac0cae6a5fbe03b1f033d82d49b67b34b41556f26b370c4863b93b0e42c6b",
+      "path": "vendor/qualcomm/tb324zc/signed_firmware_soc_view.elf"
+    },
+    {
+      "bytes": 43760,
+      "sha256": "051127cebd9def6a7f9160f86fcd561a875b33904c09a83dcec16287786371fa",
+      "path": "vendor/qualcomm/tb324zc/tme_config.elf"
+    },
+    {
+      "bytes": 185100,
+      "sha256": "6ca168de7319e7cff3ac0cf02ad940e8c8fc7e03144ac59c9f05fad27e1cb66b",
+      "path": "vendor/qualcomm/tb324zc/xbl_config_devprg.elf"
+    },
+    {
+      "bytes": 1182688,
+      "sha256": "138dcf8943db0e75835544eac05a4c0dfd0b29dd385c5f6e6132c4b892236239",
+      "path": "vendor/qualcomm/tb324zc/xbl_sc.elf"
+    },
+    {
       "bytes": 1573224,
       "sha256": "ad4689b1c52458250d46829ee46a89ec974e69f8e82eee8d4950427919e0b9eb",
       "path": "vendor/qualcomm/tb710fu/firehose.melf"
@@ -266,6 +311,7 @@
     "driver": "Qualcomm 2.1.5.2 AMD64, 2023-08-24; unchanged DriverStore files; vendor terms",
     "g4": "TB322FC_CN_OPEN_USER_Q00041.1_W_ZUXOS_1.5.10.259_ST_260611",
     "g5": "QCTool-2026.3.21-1/lenovo/devprg_legion-y700-5",
+    "tb324zc": "TB324ZC/ZUXOS_2.0.10.165_ST_260815",
     "tb710fu": "TB710FU ZUXOS_1.5.04.495_WITHOUT_UBL/EDL/xbl_s_devprg_ns.melf; abl_aosp_capable.img = TB710FU CN ZUI 17.0.04.279 abl (ZUXOS_1.5.04.495_WITHOUT_UBL abl.img)",
     "androidDrivers": "Original signed Google r13 and OPLUS 11.0.0000.00000 x64 WinUSB packages; unchanged vendor files and terms."
   }

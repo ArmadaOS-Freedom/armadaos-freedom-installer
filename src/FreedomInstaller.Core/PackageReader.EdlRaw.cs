@@ -960,6 +960,10 @@ public static partial class PackageReader
 
             usesArmadaBoot = true;
         }
+        else if (deviceModel == "TB324ZC")
+        {
+            throw new InvalidDataException("TB324ZC 的 bootRecipe.linuxBootSource 必须为 armada-boot-v1。");
+        }
 
         return new EdlRawBootRecipe(bootUuid, rootUuid, normal, diagnostic, defaultEntry, usesArmadaBoot);
     }

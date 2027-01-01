@@ -721,7 +721,7 @@ public partial class MainWindow
         {
             SetText(InternalInstallRouteText, IsRepairInstallationMode
                 ? "Dynamic.BootMaintenance.Repair.CheckPassed"
-                : "Dynamic.InternalInstall.Check.RoutePassed");
+                : UiText.InternalInstallRouteKey(identity?.Model));
             SetInternalInstallCheckStatus(M(IsRepairInstallationMode
                 ? "Dynamic.BootMaintenance.Repair.CheckPassed"
                 : "Dynamic.InternalInstall.Check.Passed"));

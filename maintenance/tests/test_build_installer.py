@@ -101,6 +101,7 @@ def _build_fixture_repo(root):
         "xbl_sc.elf",
     ):
         vendor[f"vendor/qualcomm/g5/{name}"] = G5_MBN
+        vendor[f"vendor/qualcomm/tb324zc/{name}"] = b"wuji-" + G5_MBN
     for rel, data in vendor.items():
         _write(root / rel, data)
 
@@ -407,16 +408,19 @@ class PrepareTests(unittest.TestCase):
 
         # package called once per profile, and all share the same freshly
         # generated pins file
-        self.assertEqual(pkg_mock.call_count, 3)
+        self.assertEqual(pkg_mock.call_count, 4)
         seen_profiles = set()
         pins_seen = set()
         for call in pkg_mock.call_args_list:
             ns = call.args[0]
             self.assertTrue(hasattr(ns, "python"))
             self.assertTrue(Path(ns.python).is_file())
+            if ns.profile == "tb324zc":
+                self.assertEqual(Path(ns.loader_root), (self.repo_root / "vendor/qualcomm/tb324zc").resolve())
+                self.assertIsNone(ns.firehose)
             seen_profiles.add(ns.profile)
             pins_seen.add(Path(ns.build_pins_json).resolve())
-        self.assertEqual(seen_profiles, {"tb322fc", "tb323fu", "tb710fu"})
+        self.assertEqual(seen_profiles, {"tb322fc", "tb323fu", "tb710fu", "tb324zc"})
         self.assertEqual(
             pins_seen, {Path(record["toolPinsJson"]).resolve()},
             "every profile must receive the same fresh tool-pins file",

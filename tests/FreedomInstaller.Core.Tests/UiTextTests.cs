@@ -298,6 +298,18 @@ public sealed class UiTextTests
         Assert.Contains("请确认已分配空间、校验系统包，并保持平板的 9008 连接", chinese);
     }
 
+    [Theory]
+    [InlineData("zh-CN", "已解锁的 B 槽")]
+    [InlineData("en", "slot B with an unlocked bootloader")]
+    public void WujiInstallExplainsTheCurrentLauncherRequirement(string language, string requirement)
+    {
+        var text = new UiText(language);
+        var message = text.Get(UiText.InternalInstallRouteKey("TB324ZC"));
+        Assert.Contains("kShimC", message, StringComparison.Ordinal);
+        Assert.Contains(requirement, message, StringComparison.Ordinal);
+        Assert.Equal("Dynamic.InternalInstall.Check.RoutePassed", UiText.InternalInstallRouteKey("TB323FU"));
+    }
+
     [Fact]
     public void EmbeddedCatalogs_ResolveAuthorNameInBothLanguagesAndDefaultToChinese()
     {

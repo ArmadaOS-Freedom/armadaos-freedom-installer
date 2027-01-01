@@ -298,8 +298,47 @@ public static class EdlDeviceProfiles
         isComplete: true,
         installBootTrust: EdlInstallBootTrust.AospPreservedBoot);
 
+    private static EdlDeviceProfile Wuji { get; } = new EdlDeviceProfile(
+        "tb324zc-9008-165",
+        "TB324ZC",
+        "SM8850",
+        "002B30E100400000",
+        Immutable("TB324ZC/ZUXOS_2.0.10.165_ST_260815"),
+        EdlLoaderKind.SaharaXml,
+        "tools/tb324zc/qsahara_device_programmer.xml",
+        Immutable(
+            new EdlLoaderMaterial(
+                "firehose", null, "tools/tb324zc/qsahara_device_programmer.xml", 564L,
+                "433749ae084aa0f1b4016b29619b0b0c377d4b2cd22d8a48b423ca6d9cbc83ca"),
+            new EdlLoaderMaterial(
+                "image36", 36u, "tools/tb324zc/multi_image_qti.mbn", 12088L,
+                "a98c7ae167f5d0daf947dc707e3c3679ea438f30ea6ebc510edf15655a14d223"),
+            new EdlLoaderMaterial(
+                "image37", 37u, "tools/tb324zc/multi_image.mbn", 12088L,
+                "895989f0c14e56905fa44e94264936474dcf01575b6853a48f10d1e5c3f62396"),
+            new EdlLoaderMaterial(
+                "image21", 21u, "tools/tb324zc/xbl_sc.elf", 1182688L,
+                "138dcf8943db0e75835544eac05a4c0dfd0b29dd385c5f6e6132c4b892236239"),
+            new EdlLoaderMaterial(
+                "image60", 60u, "tools/tb324zc/signed_firmware_soc_view.elf", 203840L,
+                "1afac0cae6a5fbe03b1f033d82d49b67b34b41556f26b370c4863b93b0e42c6b"),
+            new EdlLoaderMaterial(
+                "image59", 59u, "tools/tb324zc/sequencer_ram.elf", 4864L,
+                "d7dc67ddd77332e558d14b7acb82bc42e1be66a07786403c96b655f46d019636"),
+            new EdlLoaderMaterial(
+                "image61", 61u, "tools/tb324zc/tme_config.elf", 43760L,
+                "051127cebd9def6a7f9160f86fcd561a875b33904c09a83dcec16287786371fa"),
+            new EdlLoaderMaterial(
+                "image13", 13u, "tools/tb324zc/prog_firehose_ddr.elf", 315384L,
+                "1bde8d021431e40a25ce518b258933abba19262c7c382235db035000e2d521cc"),
+            new EdlLoaderMaterial(
+                "image38", 38u, "tools/tb324zc/xbl_config_devprg.elf", 185100L,
+                "6ca168de7319e7cff3ac0cf02ad940e8c8fc7e03144ac59c9f05fad27e1cb66b")),
+        "FreedomInstaller.EdlTools.TB324ZC.zip",
+        isComplete: true);
+
     /// <summary>The supported models, in the frozen order, as a read-only list.</summary>
-    public static IReadOnlyList<string> Models { get; } = Immutable("TB322FC", "TB323FU", "TB710FU");
+    public static IReadOnlyList<string> Models { get; } = Immutable("TB322FC", "TB323FU", "TB710FU", "TB324ZC");
 
     /// <summary>
     /// Exact ordinal profile lookup. A null, blank or unknown id returns null; a differently cased or
@@ -320,6 +359,11 @@ public static class EdlDeviceProfiles
         if (string.Equals(profileId, G5.ProfileId, StringComparison.Ordinal))
         {
             return G5;
+        }
+
+        if (string.Equals(profileId, Wuji.ProfileId, StringComparison.Ordinal))
+        {
+            return Wuji;
         }
 
         if (string.Equals(profileId, Tb710fu.ProfileId, StringComparison.Ordinal))
@@ -349,6 +393,11 @@ public static class EdlDeviceProfiles
         if (string.Equals(model, G5.Model, StringComparison.OrdinalIgnoreCase))
         {
             return G5;
+        }
+
+        if (string.Equals(model, Wuji.Model, StringComparison.OrdinalIgnoreCase))
+        {
+            return Wuji;
         }
 
         if (string.Equals(model, Tb710fu.Model, StringComparison.OrdinalIgnoreCase))

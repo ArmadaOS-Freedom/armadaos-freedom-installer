@@ -208,6 +208,9 @@ class PackageTests(unittest.TestCase):
     def test_roundtrip_g5(self) -> None:
         self._roundtrip("tb323fu", edl.G5_PROFILE)
 
+    def test_roundtrip_tb324zc(self) -> None:
+        self._roundtrip("tb324zc", edl.TB324ZC_PROFILE)
+
     def test_roundtrip_tb710fu(self) -> None:
         self._roundtrip("tb710fu", edl.TB710FU_PROFILE)
 

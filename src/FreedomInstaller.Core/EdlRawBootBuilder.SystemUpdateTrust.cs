@@ -55,10 +55,9 @@ public static partial class EdlRawBootBuilder
     {
         if (!string.Equals(model, "TB322FC", StringComparison.Ordinal) &&
             !string.Equals(model, "TB323FU", StringComparison.Ordinal) &&
-            !string.Equals(model, "TB710FU", StringComparison.Ordinal) &&
-            !string.Equals(model, "TB324ZC", StringComparison.Ordinal))
+            !string.Equals(model, "TB710FU", StringComparison.Ordinal))
         {
-            throw new ArgumentException("Model must be exactly 'TB322FC', 'TB323FU', 'TB710FU', or 'TB324ZC'.", nameof(model));
+            throw new ArgumentException("Model must be exactly 'TB322FC', 'TB323FU', or 'TB710FU'.", nameof(model));
         }
 
         if (!Enum.IsDefined(typeof(BootloaderState), lockState))

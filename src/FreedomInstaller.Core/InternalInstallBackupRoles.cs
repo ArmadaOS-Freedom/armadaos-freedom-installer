@@ -12,7 +12,8 @@ namespace FreedomInstaller.Core;
 /// <para>
 /// There is exactly one authoritative ordered six-LUN role table here. <c>TB322FC</c> keeps all 39 partition
 /// labels (51 files); <c>TB323FU</c> drops only <c>proinfo</c>, <c>lenovolock</c>, <c>lenovocust</c> and
-/// <c>lenovoraw</c> - all of them on LUN0 - and therefore carries 35 labels and 47 files; <c>TB710FU</c> drops only
+/// <c>lenovoraw</c> - all of them on LUN0 - and therefore carries 35 labels and 47 files.
+/// <c>TB324ZC</c> keeps <c>proinfo</c> (36 labels, 48 files). <c>TB710FU</c> drops only
 /// <c>lenovocust</c> and <c>lenovoraw</c> (absent from its measured LUN0 GPT) and carries 37 labels and 49 files.
 /// No firmware gate, no profile id, no external dependency and no future-model fallback is involved.
 /// </para>
@@ -28,6 +29,7 @@ namespace FreedomInstaller.Core;
 internal sealed class InternalInstallBackupRoles
 {
     private const string ModelG4 = "TB322FC";
+    private const string ModelWuji = "TB324ZC";
     private const string ModelG5 = "TB323FU";
     private const string ModelTb710fu = "TB710FU";
 
@@ -86,7 +88,12 @@ internal sealed class InternalInstallBackupRoles
         new[] { "modemst1", "modemst2", "fsg", "fsc" },
     };
 
-    /// <summary>Labels carried only by TB322FC; every one of them lives on LUN0.</summary>
+    private static readonly string[] WujiExcludedPartitions =
+    {
+        "lenovolock", "lenovocust", "lenovoraw",
+    };
+
+    /// <summary>Labels absent from TB323FU on LUN0.</summary>
     private static readonly string[] G5ExcludedPartitions =
     {
         "proinfo", "lenovolock", "lenovocust", "lenovoraw",
@@ -165,6 +172,10 @@ internal sealed class InternalInstallBackupRoles
         else if (string.Equals(model, ModelG5, StringComparison.Ordinal))
         {
             excluded = G5ExcludedPartitions;
+        }
+        else if (string.Equals(model, ModelWuji, StringComparison.Ordinal))
+        {
+            excluded = WujiExcludedPartitions;
         }
         else if (string.Equals(model, ModelTb710fu, StringComparison.Ordinal))
         {

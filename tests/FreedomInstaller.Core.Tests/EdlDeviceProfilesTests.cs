@@ -199,9 +199,9 @@ namespace FreedomInstaller.Core.Tests
         // ---------------------------------------------------------------- lookup and immutability
 
         [Fact]
-        public void Models_are_the_three_supported_models_in_order()
+        public void Models_preserve_registration_order()
         {
-            Assert.Equal(new[] { "TB322FC", "TB323FU", "TB710FU" }, EdlDeviceProfiles.Models);
+            Assert.Equal(new[] { "TB322FC", "TB323FU", "TB710FU", "TB324ZC" }, EdlDeviceProfiles.Models);
         }
 
         [Fact]
@@ -411,6 +411,61 @@ namespace FreedomInstaller.Core.Tests
                 Android(Tb710fuModel, Tb710fuActualDisplayId)));
         }
 
+        public sealed class WujiBundleFactAttribute : FactAttribute
+        {
+            public WujiBundleFactAttribute()
+            {
+                if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("EDL_TOOLCHAIN_TB324ZC_TEST_BUNDLE_PATH")))
+                    Skip = "TB324ZC tool archive not provided.";
+            }
+        }
+
+        [WujiBundleFact]
+        public async Task WujiBundleStagesEverySaharaImage()
+        {
+            string root = Directory.CreateTempSubdirectory("wuji-edl-").FullName;
+            try
+            {
+                using var input = File.OpenRead(Environment.GetEnvironmentVariable("EDL_TOOLCHAIN_TB324ZC_TEST_BUNDLE_PATH")!);
+                using var tools = await EdlToolchain.LoadAsync(input, root);
+                Assert.Same(EdlDeviceProfiles.FindByModel("TB324ZC"), tools.Profile);
+                var xml = System.Xml.Linq.XDocument.Load(tools.FirehosePath);
+                var images = xml.Descendants("image").ToDictionary(
+                    image => (uint)image.Attribute("image_id")!, image => (string)image.Attribute("image_path")!);
+                Assert.Equal(8, images.Count);
+                foreach (var item in tools.Profile.Materials.Where(m => m.ImageId.HasValue))
+                {
+                    string name = images[item.ImageId!.Value];
+                    Assert.Equal(Path.GetFileName(item.RelativePath), name);
+                    Assert.True(File.Exists(Path.Combine(Path.GetDirectoryName(tools.FirehosePath)!, name)));
+                }
+            }
+            finally
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+
+        [Fact]
+        public void WujiUsesItsOwnSaharaProgrammerAndHardwareId()
+        {
+            var profile = EdlDeviceProfiles.FindByModel("TB324ZC");
+            Assert.NotNull(profile);
+            profile.RequireComplete();
+            Assert.Same(profile, EdlDeviceProfiles.FindById("tb324zc-9008-165"));
+            Assert.Equal("002B30E100400000", profile.FullHardwareId);
+            Assert.Equal(EdlLoaderKind.SaharaXml, profile.LoaderKind);
+            Assert.Equal("tools/tb324zc/qsahara_device_programmer.xml", profile.LoaderEntryPath);
+            Assert.Equal("FreedomInstaller.EdlTools.TB324ZC.zip", profile.ArchiveLogicalName);
+            Assert.Equal(new uint?[] { null, 36, 37, 21, 60, 59, 61, 13, 38 },
+                profile.Materials.Select(m => m.ImageId));
+            Assert.Equal("1bde8d021431e40a25ce518b258933abba19262c7c382235db035000e2d521cc",
+                profile.Materials.Single(m => m.ImageId == 13).Sha256);
+            Assert.True(profile.SupportsIdentity(Android("TB324ZC", "ZUXOS_2.0.10.262")));
+            Assert.False(profile.SupportsIdentity(Android("TB323FU", "ZUXOS_2.0.10.262")));
+            Assert.False(DeviceModelRoutes.IsInstallRoutePending("TB324ZC"));
+        }
+
         [Fact]
         public void Profile_ids_hardware_ids_archives_and_entries_are_distinct_per_model()
         {
@@ -420,11 +475,11 @@ namespace FreedomInstaller.Core.Tests
                 profiles.Add(EdlDeviceProfiles.FindByModel(model)!);
             }
 
-            Assert.Equal(3, profiles.Count);
-            Assert.Equal(3, new HashSet<string>(profiles.ConvertAll(p => p.ProfileId)).Count);
-            Assert.Equal(3, new HashSet<string>(profiles.ConvertAll(p => p.FullHardwareId!)).Count);
-            Assert.Equal(3, new HashSet<string>(profiles.ConvertAll(p => p.ArchiveLogicalName!)).Count);
-            Assert.Equal(3, new HashSet<string>(profiles.ConvertAll(p => p.LoaderEntryPath)).Count);
+            Assert.Equal(4, profiles.Count);
+            Assert.Equal(profiles.Count, new HashSet<string>(profiles.ConvertAll(p => p.ProfileId)).Count);
+            Assert.Equal(profiles.Count, new HashSet<string>(profiles.ConvertAll(p => p.FullHardwareId!)).Count);
+            Assert.Equal(profiles.Count, new HashSet<string>(profiles.ConvertAll(p => p.ArchiveLogicalName!)).Count);
+            Assert.Equal(profiles.Count, new HashSet<string>(profiles.ConvertAll(p => p.LoaderEntryPath)).Count);
         }
 
         private static DeviceIdentity Android(string model, string? displayId) =>

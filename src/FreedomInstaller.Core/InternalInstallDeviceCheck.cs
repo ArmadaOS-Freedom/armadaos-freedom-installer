@@ -1080,6 +1080,7 @@ public sealed class InternalInstallDeviceCheck
         if (string.Equals(model, WujiModel, StringComparison.Ordinal))
         {
             return string.Equals(product, WujiModel, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(product, "wuji", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(product, WujiProduct, StringComparison.OrdinalIgnoreCase);
         }
 

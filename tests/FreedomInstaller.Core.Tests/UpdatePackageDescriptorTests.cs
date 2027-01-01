@@ -31,7 +31,7 @@ public sealed class UpdatePackageDescriptorTests
     }
 
     [Fact]
-    public void WujiOfflineUpgrade_IsAcceptedWhenTheDescriptorDeclaresTheOperation()
+    public void WujiOfflineUpgrade_IsRejectedEvenWhenTheDescriptorDeclaresTheOperation()
     {
         JsonObject json = WujiBase();
         json["operations"] = new JsonArray("install", "offline-upgrade");
@@ -45,8 +45,9 @@ public sealed class UpdatePackageDescriptorTests
 
         UpdatePackageDescriptor descriptor = Parse(json);
 
-        descriptor.RequireOperation("TB324ZC", "offline-upgrade", "1.2.3");
-        Assert.True(UpdatePackageDescriptor.SupportsOfflineUpgrade("TB324ZC"));
+        Assert.Throws<InvalidDataException>(
+            () => descriptor.RequireOperation("TB324ZC", "offline-upgrade", "1.2.3"));
+        Assert.False(UpdatePackageDescriptor.SupportsOfflineUpgrade("TB324ZC"));
     }
 
     [Fact]
@@ -269,7 +270,7 @@ public sealed class UpdatePackageDescriptorTests
         JsonObject json = WujiBase();
         json["armadaBootCapsules"] = new JsonObject { ["TB324ZC"] = Capsule() };
 
-        Parse(json);
+        Parse(json).RequireOperation("TB324ZC", "install", "1.2.3");
     }
 
     [Fact]

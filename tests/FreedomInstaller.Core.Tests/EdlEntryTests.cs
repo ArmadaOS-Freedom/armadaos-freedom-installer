@@ -792,6 +792,6 @@ public sealed class EdlEntryTests
         Assert.Equal("g4-9008-259", defaultProfile.ProfileId);
         Assert.Equal("0028D0E100400000", defaultProfile.FullHardwareId);
         Assert.Equal("FreedomInstaller.EdlTools.zip", defaultProfile.ArchiveLogicalName);
-        Assert.Equal(new[] { "TB322FC", "TB323FU", "TB710FU" }, EdlDeviceProfiles.Models);
+        Assert.Equal(new[] { "TB322FC", "TB323FU", "TB710FU", "TB324ZC" }, EdlDeviceProfiles.Models);
     }
 }

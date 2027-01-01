@@ -53,6 +53,28 @@ namespace FreedomInstaller.Core.Tests
         };
 
         [Fact]
+        public void WujiBackupKeepsProinfoAndBothBootChains()
+        {
+            var roles = CreateRoles("TB324ZC");
+            var luns = GetProperty<IReadOnlyDictionary<string, int>>(roles, "RoleLuns");
+            Assert.Equal(48, GetInt32(roles, "TotalFileCount"));
+            Assert.Equal(0, luns["proinfo"]);
+            foreach (string name in new[] { "lenovolock", "lenovocust", "lenovoraw" })
+                Assert.False(luns.ContainsKey(name));
+            foreach (string slot in new[] { "a", "b" })
+            {
+                Assert.Equal(4, luns["boot_" + slot]);
+                Assert.Equal(4, luns["abl_" + slot]);
+                Assert.Equal(4, luns["vbmeta_" + slot]);
+                Assert.Equal(0, luns["vbmeta_system_" + slot]);
+            }
+            Assert.Equal(1, luns["xbl_config_a"]);
+            Assert.Equal(2, luns["xbl_config_b"]);
+            Assert.Equal(3, luns["cdt"]);
+            Assert.Equal(5, luns["modemst1"]);
+        }
+
+        [Fact]
         public void ForModel_G4_TB322FC_DescribesThirtyNinePartitionsAndTwelveGptRoles()
         {
             object roles = CreateRoles(G4Model);

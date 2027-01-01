@@ -137,6 +137,9 @@ internal sealed partial class UiText
 
     internal void SetLanguage(string language) => _language = NormalizeLanguage(language);
 
+    internal static string InternalInstallRouteKey(string? model) =>
+        model == "TB324ZC" ? "Static.BootCompatTb324Zc" : "Dynamic.InternalInstall.Check.RoutePassed";
+
     /// <summary>Wraps a device model code so its visible name follows the catalog.</summary>
     internal static UiMessage ModelName(string? code)
     {

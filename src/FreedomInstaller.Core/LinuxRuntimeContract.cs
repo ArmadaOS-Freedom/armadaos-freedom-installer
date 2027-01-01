@@ -17,7 +17,7 @@ internal static class LinuxRuntimeContract
     private static readonly byte[] MirrorMarker = "ARMADA_LINUX_MIRROR_V1"u8.ToArray();
 
     /// <summary>Only the new-system mirrored policy boards require the marker. TB710FU and TB324ZC stay outside: they
-    /// update through the ARMADA_BOOT disk boot (<see cref="ArmadaBootModels"/>), and the disk boot
+    /// boot through the ARMADA_BOOT disk boot (<see cref="ArmadaBootModels"/>), and the disk boot
     /// is not the raw mirrored dual-slot Boot this marker proves (Freedom MIRROR_POLICY_MODELS).</summary>
     internal static bool RequiresMirrorMarker(string? model) =>
         string.Equals(model, "TB322FC", StringComparison.Ordinal) ||

@@ -142,26 +142,6 @@ public sealed partial class OfflineUpdatePackageTests
         Assert.Equal("armada_boot", prepared.GetProperty("physical").GetProperty("bootSource").GetString());
     }
 
-    [Fact]
-    public async Task Transfer_Tb324zcOnArmadaBootIsAccepted()
-    {
-        var c = new Case(Path.Combine(root, "tb324zc-disk"), deviceModel: "TB324ZC");
-        var work = Directory.CreateDirectory(Path.Combine(root, "tb324zc-disk-work")).FullName;
-        using var imported = await Import(c.ArchivePath, "TB324ZC", "0.8.0", work, c.Verify);
-        var server = new FakeDeviceServer("TB324ZC", c.DescriptorBytes, c.Entries["images/linux-root.img.gz"], [1, 2], [3, 4])
-        {
-            ArmadaBoot = true,
-        };
-        await using var client = server.CreateClient();
-        var transfer = new OfflineUpdateTransfer(client, TimeSpan.FromMilliseconds(1));
-
-        var session = await transfer.CreateSessionAsync(imported, (_, _) => Task.CompletedTask);
-        var prepared = await transfer.PrepareAsync(imported, session);
-
-        Assert.Equal("prepared", prepared.GetProperty("state").GetString());
-        Assert.Equal("armada_boot", prepared.GetProperty("physical").GetProperty("bootSource").GetString());
-    }
-
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -188,36 +168,13 @@ public sealed partial class OfflineUpdatePackageTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Transfer_Tb324zcWithoutArmadaBootUsesTheExistingRawRoute(bool legacyController)
+    [InlineData("""{"actualSlot":"a","inactiveSlot":"b"}""")]
+    [InlineData("""{"bootContext":"legacy-controller","selectedSlot":"b"}""")]
+    [InlineData("""{"bootSource":"armada_boot","actualSlot":null,"inactiveSlot":null}""")]
+    public void WujiInstallOnly_RejectsOfflineUpgradeReports(string report)
     {
-        string name = legacyController ? "tb324zc-legacy" : "tb324zc-raw";
-        var c = new Case(Path.Combine(root, name), deviceModel: "TB324ZC");
-        var work = Directory.CreateDirectory(Path.Combine(root, name + "-work")).FullName;
-        using var imported = await Import(c.ArchivePath, "TB324ZC", "0.8.0", work, c.Verify);
-        var server = new FakeDeviceServer("TB324ZC", c.DescriptorBytes, c.Entries["images/linux-root.img.gz"], [1, 2], [3, 4])
-        {
-            LegacyController = legacyController,
-        };
-        await using var client = server.CreateClient();
-        var transfer = new OfflineUpdateTransfer(client, TimeSpan.FromMilliseconds(1));
-
-        var session = await transfer.CreateSessionAsync(imported, (_, _) => Task.CompletedTask);
-        var prepared = await transfer.PrepareAsync(imported, session);
-
-        Assert.Equal("prepared", prepared.GetProperty("state").GetString());
-        var physical = prepared.GetProperty("physical");
-        if (legacyController)
-        {
-            Assert.Equal("legacy-controller", physical.GetProperty("bootContext").GetString());
-            Assert.Equal("b", physical.GetProperty("selectedSlot").GetString());
-        }
-        else
-        {
-            Assert.Equal("a", physical.GetProperty("actualSlot").GetString());
-            Assert.Equal("b", physical.GetProperty("inactiveSlot").GetString());
-        }
+        using var info = JsonDocument.Parse(report);
+        Assert.False(OfflineUpdateTransfer.AcceptsBootReport(info.RootElement, "TB324ZC"));
     }
 
     [Fact]

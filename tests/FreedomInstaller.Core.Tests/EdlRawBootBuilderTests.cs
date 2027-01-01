@@ -217,6 +217,7 @@ public sealed class EdlRawBootBuilderTests
     [Theory]
     [InlineData("TB322FC")]
     [InlineData("TB323FU")]
+    [InlineData("TB324ZC")]
     public async Task BuildAsync_ArmadaBoot_PreservesBothAndroidBases(string model)
     {
         string linuxPacker = RequireEnvironment(LinuxPackerVariable);
@@ -1263,9 +1264,12 @@ public sealed class EdlRawBootBuilderTests
                 _fixture.WriteMetadata(bootMetadata);
             }
 
-            string[] compatible = string.Equals(_model, G5Model, StringComparison.Ordinal)
-                ? G5Compatible
-                : G4Compatible;
+            string[] compatible = _model switch
+            {
+                G5Model => G5Compatible,
+                "TB324ZC" => ["lenovo,wuji", "qcom,kaanapali"],
+                _ => G4Compatible,
+            };
             NormalDtb = CreateValidBlob(EdlRawFixture.NormalBootArgs, "os", compatible);
             DiagnosticDtb = CreateValidBlob(
                 EdlRawFixture.NormalBootArgs + EdlRawFixture.DiagnosticSuffix,
@@ -1333,7 +1337,14 @@ public sealed class EdlRawBootBuilderTests
             JsonObject metadata = fixture.ReadMetadata();
             metadata["deviceModel"] = deviceModel;
 
-            if (string.Equals(deviceModel, G5Model, StringComparison.Ordinal))
+            if (deviceModel == "TB324ZC")
+            {
+                metadata["compatible"]!["soc"] = "SM8850";
+                metadata["compatible"]!["device"] = "wuji";
+                metadata.Remove("edlProfile");
+                metadata["bootCompatibility"]!.AsObject().Remove("firmwareVersions");
+            }
+            else if (string.Equals(deviceModel, G5Model, StringComparison.Ordinal))
             {
                 JsonObject compatible = metadata["compatible"]!.AsObject();
                 compatible["soc"] = "SM8850";

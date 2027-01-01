@@ -6,7 +6,7 @@ The script performs two independent steps, both inside the CI work directory:
 1. ``build_installer.prepare(repo_root, work_dir)`` with its normal
    source-build input preparation without publishing the installer.
    That downloads the pinned public archives, builds the Windows EDL client
-   and raw-boot packers, packages the G4/G5/TB710FU toolchains and the two
+   and raw-boot packers, packages the G4/G5/TB710FU/TB324ZC toolchains and the two
    driver ZIPs, and emits ``build-inputs.props`` plus ``build-record.json``.
 2. A native Linux build of the same ``tools/boot-packers`` sources with
    ``BUILD_SHIMS=OFF`` in its own build directory.  It deliberately does not
@@ -43,6 +43,7 @@ _RECORD_INPUTS = (
     ("EDL_TOOLCHAIN_TEST_BUNDLE_PATH", "BundledEdlArchive"),
     ("EDL_TOOLCHAIN_G5_TEST_BUNDLE_PATH", "BundledEdlG5Archive"),
     ("EDL_TOOLCHAIN_TB710FU_TEST_BUNDLE_PATH", "BundledEdlTb710fuArchive"),
+    ("EDL_TOOLCHAIN_TB324ZC_TEST_BUNDLE_PATH", "BundledEdlTb324zcArchive"),
     ("ANDROID_DRIVER_TEST_ARCHIVE", "BundledAndroidDriverArchive"),
     ("QUALCOMM_DRIVER_TEST_ARCHIVE", "BundledQualcommDriverArchive"),
 )

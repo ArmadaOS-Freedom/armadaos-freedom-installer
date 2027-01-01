@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Package the pinned G4, G5 or TB710FU EDL toolchain."""
+"""Package the pinned G4, G5, TB710FU or TB324ZC EDL toolchain."""
 
 from __future__ import annotations
 
@@ -116,6 +116,33 @@ G5_PROFILE = {
     ),
 }
 
+TB324ZC_PROFILE = {
+    "profileId": "tb324zc-9008-165",
+    "model": "TB324ZC",
+    "androidBuild": "TB324ZC/ZUXOS_2.0.10.165_ST_260815",
+    "hardwareId": "002B30E100400000",
+    "materials": (
+        ("firehose", "tools/tb324zc/qsahara_device_programmer.xml", 564,
+         "433749ae084aa0f1b4016b29619b0b0c377d4b2cd22d8a48b423ca6d9cbc83ca"),
+        ("image36", "tools/tb324zc/multi_image_qti.mbn", 12088,
+         "a98c7ae167f5d0daf947dc707e3c3679ea438f30ea6ebc510edf15655a14d223"),
+        ("image37", "tools/tb324zc/multi_image.mbn", 12088,
+         "895989f0c14e56905fa44e94264936474dcf01575b6853a48f10d1e5c3f62396"),
+        ("image21", "tools/tb324zc/xbl_sc.elf", 1182688,
+         "138dcf8943db0e75835544eac05a4c0dfd0b29dd385c5f6e6132c4b892236239"),
+        ("image60", "tools/tb324zc/signed_firmware_soc_view.elf", 203840,
+         "1afac0cae6a5fbe03b1f033d82d49b67b34b41556f26b370c4863b93b0e42c6b"),
+        ("image59", "tools/tb324zc/sequencer_ram.elf", 4864,
+         "d7dc67ddd77332e558d14b7acb82bc42e1be66a07786403c96b655f46d019636"),
+        ("image61", "tools/tb324zc/tme_config.elf", 43760,
+         "051127cebd9def6a7f9160f86fcd561a875b33904c09a83dcec16287786371fa"),
+        ("image13", "tools/tb324zc/prog_firehose_ddr.elf", 315384,
+         "1bde8d021431e40a25ce518b258933abba19262c7c382235db035000e2d521cc"),
+        ("image38", "tools/tb324zc/xbl_config_devprg.elf", 185100,
+         "6ca168de7319e7cff3ac0cf02ad940e8c8fc7e03144ac59c9f05fad27e1cb66b"),
+    ),
+}
+
 TB710FU_PROFILE = {
     "profileId": "tb710fu-9008-495",
     "model": "TB710FU",
@@ -133,6 +160,7 @@ PROFILES = {
     "g5": G5_PROFILE,
     "tb323fu": G5_PROFILE,
     "tb710fu": TB710FU_PROFILE,
+    "tb324zc": TB324ZC_PROFILE,
 }
 
 # Profiles whose only material is one firehose passed with --firehose.
@@ -248,7 +276,7 @@ def _profile_key(profile: str) -> str:
     key = profile.lower()
     if key not in PROFILES:
         raise PackagingError(
-            f"unknown profile: {profile} (expected one of tb322fc, tb323fu, tb710fu)"
+            f"unknown profile: {profile} (expected one of tb322fc, tb323fu, tb710fu, tb324zc)"
         )
     return key
 
@@ -259,10 +287,10 @@ def _select_profile(args: argparse.Namespace) -> dict:
     return PROFILES[key]
 
 
-def _resolve_g5_materials(profile: dict, args: argparse.Namespace) -> dict[str, str]:
+def _resolve_sahara_materials(profile: dict, args: argparse.Namespace) -> dict[str, str]:
     loader_root = getattr(args, "loader_root", None)
     if not loader_root:
-        raise PackagingError("g5 profile requires --loader-root PATH")
+        raise PackagingError(f"{profile['model']} profile requires --loader-root PATH")
     if not os.path.isdir(loader_root):
         raise PackagingError(f"loader root not a directory: {loader_root}")
     sources: dict[str, str] = {}
@@ -278,7 +306,7 @@ def _effective_pins(args: argparse.Namespace, platform: dict) -> dict[str, tuple
     """Merge build-time client pin (if supplied) over the platform's frozen pins.
 
     Only the `client` entry may be overridden by --build-pins-json; every other
-    pin (python and all G4/G5/TB710FU material pins via the profile) is preserved.
+    pin (python and all G4/G5/TB710FU/TB324ZC material pins via the profile) is preserved.
     Without the flag the frozen client pin of the platform is used unchanged; a
     platform without one (macos-arm64) requires the flag.
     """
@@ -340,7 +368,7 @@ def package(args: argparse.Namespace) -> dict:
             raise PackagingError(f"{profile['model']} profile requires --firehose")
         material_sources["firehose"] = _resolve_input("firehose", firehose)
     else:
-        material_sources = _resolve_g5_materials(profile, args)
+        material_sources = _resolve_sahara_materials(profile, args)
 
     if set(material_sources.keys()) != {r for r, *_ in material_roles}:
         raise PackagingError("material role coverage mismatch for selected profile")
@@ -448,14 +476,14 @@ def package(args: argparse.Namespace) -> dict:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="package_edl.py",
-        description="Build a pinned G4, G5 or TB710FU EDL toolchain ZIP from explicit files.",
+        description="Build a pinned G4, G5, TB710FU or TB324ZC EDL toolchain ZIP from explicit files.",
     )
     parser.add_argument(
         "--profile",
         dest="profile",
         default="tb322fc",
         metavar="NAME",
-        help="trusted profile: tb322fc (G4, default), tb323fu (G5) or tb710fu",
+        help="trusted profile: tb322fc (G4, default), tb323fu (G5), tb710fu or tb324zc",
     )
     parser.add_argument(
         "--platform",
@@ -478,7 +506,7 @@ def main(argv: list[str] | None = None) -> int:
         dest="loader_root",
         metavar="PATH",
         default=None,
-        help="directory holding the nine G5 loader materials (required for G5)",
+        help="directory holding the Sahara XML and its eight images (TB323FU or TB324ZC)",
     )
     parser.add_argument("--output", required=True, metavar="PATH", help="bundle ZIP output path")
     parser.add_argument(

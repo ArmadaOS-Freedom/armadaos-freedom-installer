@@ -42,7 +42,7 @@ namespace FreedomInstaller.Core
         private const long MacPythonMaxExpandedBytes = 512L * 1024 * 1024;
 
         // Roles common to every trusted profile, with their reviewed paths and fixed pins, per host platform.
-        // The loader payloads (one for G4, nine for G5) are never listed here: they come from the selected
+        // The loader payloads (one Firehose or a Sahara program set) are never listed here: they come from the selected
         // profile. A manifest without a "platform" field is the Windows toolchain, exactly as before.
         internal sealed class ToolchainPlatform
         {
@@ -603,7 +603,7 @@ namespace FreedomInstaller.Core
             }
 
             // Every reviewed loader material of the selected profile is pinned, not only the loader entry:
-            // a G5 manifest must declare all nine payloads with their compiled path, length and SHA.
+            // a Sahara XML manifest must declare all nine payloads with their compiled path, length and SHA.
             foreach (var material in profile.Materials)
             {
                 var declared = entries[material.Role];

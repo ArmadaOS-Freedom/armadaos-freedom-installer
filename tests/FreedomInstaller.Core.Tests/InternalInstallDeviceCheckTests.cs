@@ -520,6 +520,7 @@ public sealed class InternalInstallDeviceCheckTests
     [InlineData("TB323FU", "fixture-unmapped-board", 1, false)]
     [InlineData("TB710FU", "topaz_prc_wifi", 0, false)]
     [InlineData("TB324ZC", "wuji_prc_wifi", 1, false)]
+    [InlineData("TB324ZC", "wuji", 1, false)]
     [InlineData("TB322FC", "elden_prc_wifi", 1, true)]
     [InlineData("TB323FU", "fixture-unmapped-board", 1, true)]
     [InlineData("TB710FU", "topaz_prc_wifi", 0, true)]

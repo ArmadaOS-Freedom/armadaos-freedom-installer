@@ -1493,7 +1493,7 @@
   "Dynamic.OfflineUpdate.ErrorRecoveryMissing": "Verified local recovery data is missing; cannot execute upgrade.",
   "Dynamic.OfflineUpdate.StateStoppedWaiting": "Stopped local waiting. The background device job may still continue; click Refresh later to query status.",
   "Dynamic.OfflineUpdate.Phase.Uploading": "Uploading package",
-  "Dynamic.OfflineUpdate.ErrorUnsupportedModel": "Model {0} is not supported by the current native offline upgrade adapter (only TB322FC, TB323FU, TB710FU and TB324ZC are supported).",
+  "Dynamic.OfflineUpdate.ErrorUnsupportedModel": "Model {0} is not supported by the current native offline upgrade adapter (only TB322FC, TB323FU and TB710FU are supported).",
   "Dynamic.OfflineUpdate.ErrorArmadaBootRequired": "Cannot upgrade {0} offline: the installer could not verify that the tablet boots Linux from ARMADA_BOOT. If the tablet is running an older version of Freedom, back up your data before reinstalling with this installer.",
   "Dynamic.OfflineUpdate.Phase.AwaitingRecoveryExport": "Awaiting recovery export",
   "Dynamic.OfflineUpdate.PairingFingerprints": "Host fingerprint: {0}\nClient fingerprint: {1}",

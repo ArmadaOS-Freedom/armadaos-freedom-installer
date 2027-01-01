@@ -186,6 +186,22 @@ public sealed class EdlRawPackageContractTests
     }
 
     [Fact]
+    public void WujiRequiresTheDiskBootRecipe()
+    {
+        using var fixture = EdlRawFixture.Create();
+        var metadata = fixture.ReadMetadata();
+        metadata["deviceModel"] = "TB324ZC";
+        var compatible = metadata["compatible"]!.AsObject();
+        compatible["soc"] = "SM8850";
+        compatible["device"] = "wuji";
+        Recipe(metadata).Remove("linuxBootSource");
+        fixture.WriteMetadata(metadata);
+
+        var error = Assert.Throws<InvalidDataException>(() => PackageReader.ReadEdlRawContract(fixture.Path, "TB324ZC"));
+        Assert.Contains("linuxBootSource", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void ArmadaBootModels_FollowTheFreedomDiskBootTable()
     {
         Assert.Equal(1u, ArmadaBootModels.BoardId("TB322FC"));
@@ -196,13 +212,13 @@ public sealed class EdlRawPackageContractTests
         Assert.Throws<InvalidDataException>(() => ArmadaBootModels.BoardId("tb710fu"));
         Assert.Throws<InvalidDataException>(() => ArmadaBootModels.BootRoot("TB999XX"));
 
-        // TB710FU has only the disk boot. TB324ZC advertises a disk-boot board while retaining the raw A/B route.
+        // TB710FU and TB324ZC have only the disk boot; the other Y700 boards keep both paths.
         Assert.True(ArmadaBootModels.IsArmadaBootOnly("TB710FU"));
-        Assert.False(ArmadaBootModels.IsArmadaBootOnly("TB324ZC"));
+        Assert.True(ArmadaBootModels.IsArmadaBootOnly("TB324ZC"));
         Assert.False(ArmadaBootModels.IsArmadaBootOnly("TB322FC"));
         Assert.False(ArmadaBootModels.IsArmadaBootOnly("TB323FU"));
-        Assert.True(ArmadaBootModels.OfflineUpgradePathAllowed("TB324ZC", armadaBootSource: true));
-        Assert.True(ArmadaBootModels.OfflineUpgradePathAllowed("TB324ZC", armadaBootSource: false));
+        Assert.False(ArmadaBootModels.OfflineUpgradePathAllowed("TB324ZC", armadaBootSource: true));
+        Assert.False(ArmadaBootModels.OfflineUpgradePathAllowed("TB324ZC", armadaBootSource: false));
         Assert.True(ArmadaBootModels.OfflineUpgradePathAllowed("TB710FU", armadaBootSource: true));
         Assert.False(ArmadaBootModels.OfflineUpgradePathAllowed("TB710FU", armadaBootSource: false));
         Assert.True(ArmadaBootModels.OfflineUpgradePathAllowed("TB323FU", armadaBootSource: false));

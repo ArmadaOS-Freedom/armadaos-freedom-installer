@@ -81,6 +81,11 @@
                       LogicalName="FreedomInstaller.EdlTools.TB710FU.zip" />
   </ItemGroup>
 
+  <ItemGroup Condition="'$(BundledEdlTb324zcArchive)' != '' and Exists('$(BundledEdlTb324zcArchive)')">
+    <EmbeddedResource Include="$(BundledEdlTb324zcArchive)"
+                      LogicalName="FreedomInstaller.EdlTools.TB324ZC.zip" />
+  </ItemGroup>
+
 
   <ItemGroup Condition="'$(BundledAndroidDriverArchive)' != '' and Exists('$(BundledAndroidDriverArchive)')">
     <EmbeddedResource Include="$(BundledAndroidDriverArchive)"
