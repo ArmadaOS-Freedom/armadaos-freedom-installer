@@ -39,6 +39,72 @@ public sealed class UpdatePackageDescriptorTests
     }
 
     [Theory]
+    [InlineData("install")]
+    [InlineData("offline-upgrade")]
+    [InlineData("both")]
+    public void UnknownModelInSignedIndexDoesNotBlockExistingTargets(string mode)
+    {
+        var json = mode == "install" ? Base() : OfflineBase();
+        if (mode == "both")
+            json["operations"]!.AsArray().Add("install");
+        const string future = "TB999XX";
+        json["supportedModels"]!.AsArray().Insert(0, future);
+        json["modelManifests"]![future] = "models/TB999XX/package.json";
+        json["files"]!.AsArray().Add(File("models/TB999XX/package.json", "manifest"));
+        json["armadaBootCapsules"] = new JsonObject { [future] = new JsonObject { ["future"] = true } };
+
+        var descriptor = Parse(json);
+        string[] operations = mode == "both" ? ["install", "offline-upgrade"] : [mode];
+        foreach (string operation in operations)
+        {
+            foreach (string model in new[] { "TB322FC", "TB323FU", "TB710FU" })
+                descriptor.RequireOperation(model, operation, "1.2.3");
+            Assert.Throws<InvalidDataException>(() => descriptor.RequireOperation(future, operation, "1.2.3"));
+        }
+    }
+
+    [Theory]
+    [InlineData("capsule")]
+    [InlineData("missing-manifest")]
+    [InlineData("unindexed-manifest")]
+    [InlineData("wrong-role")]
+    [InlineData("recovery")]
+    [InlineData("recovery-role")]
+    public void InvalidModelMaterialsOnlyAffectTheirOwner(string fault)
+    {
+        var json = OfflineBase();
+        json["operations"]!.AsArray().Add("install");
+        json["armadaBootCapsules"] = new JsonObject { ["TB322FC"] = Capsule(), ["TB323FU"] = Capsule() };
+        switch (fault)
+        {
+            case "capsule": json["armadaBootCapsules"]!["TB323FU"]!["board.dtb"] = "!"; break;
+            case "missing-manifest": json["modelManifests"]!.AsObject().Remove("TB323FU"); break;
+            case "unindexed-manifest": json["modelManifests"]!["TB323FU"] = "missing.json"; break;
+            case "wrong-role": json["modelManifests"]!["TB323FU"] = "images/root.img"; break;
+            case "recovery-role": json["recoveryManifests"]!["TB323FU"] = "images/root.img"; break;
+            case "recovery": json["recoveryManifests"]!["TB323FU"] = "missing.json"; break;
+        }
+
+        var descriptor = Parse(json);
+        foreach (string operation in new[] { "install", "offline-upgrade" })
+        {
+            descriptor.RequireOperation("TB322FC", operation, "1.2.3");
+            Assert.Throws<InvalidDataException>(() => descriptor.RequireOperation("TB323FU", operation, "1.2.3"));
+        }
+    }
+
+    [Theory]
+    [InlineData("../outside.json")]
+    [InlineData("models/../outside.json")]
+    public void UnselectedModelsCannotIntroduceUnsafeArchivePaths(string path)
+    {
+        var json = Base();
+        json["supportedModels"]!.AsArray().Add("TB999XX");
+        json["modelManifests"]!["TB999XX"] = path;
+        Assert.Throws<InvalidDataException>(() => Parse(json));
+    }
+
+    [Theory]
     [InlineData("1.2.2", false)]
     [InlineData("1.2.3", true)]
     [InlineData("1.2.4", true)]
@@ -172,16 +238,12 @@ public sealed class UpdatePackageDescriptorTests
     }
 
     [Theory]
-    [InlineData("missing")]
-    [InlineData("role")]
     [InlineData("duplicate")]
     [InlineData("overlap")]
-    public void ManifestReferences_AreIndexedManifestsAndDistinct(string mode)
+    public void ManifestReferences_AreDistinct(string mode)
     {
         AssertInvalid(json =>
         {
-            if (mode == "missing") json["modelManifests"]!["TB322FC"] = "missing.json";
-            if (mode == "role") json["files"]!.AsArray()[1]!["role"] = "kernel";
             if (mode == "duplicate") json["modelManifests"]!["TB323FU"] = "manifests/TB322FC.json";
             if (mode == "overlap") json["recoveryManifests"] = new JsonObject { ["TB322FC"] = "manifests/TB322FC.json" };
         });
@@ -233,7 +295,7 @@ public sealed class UpdatePackageDescriptorTests
     {
         JsonObject json = Base();
         json["armadaBootCapsules"] = new JsonObject { [model] = Capsule() };
-        Parse(json);
+        Parse(json).RequireOperation(model, "install", "1.2.3");
     }
 
     [Fact]
@@ -269,8 +331,6 @@ public sealed class UpdatePackageDescriptorTests
 
     [Theory]
     [InlineData("unknown-model")]
-    [InlineData("missing-file")]
-    [InlineData("wrong-role")]
     [InlineData("duplicate-path")]
     public void OfflineUpgrade_OptionalRecoveryEntries_RemainStrictlyValidated(string mode)
     {
@@ -280,19 +340,6 @@ public sealed class UpdatePackageDescriptorTests
             if (mode == "unknown-model")
             {
                 recovery["TB999XX"] = "recovery/TB322FC.json";
-            }
-            else if (mode == "missing-file")
-            {
-                recovery["TB322FC"] = "recovery/missing.json";
-            }
-            else if (mode == "wrong-role")
-            {
-                foreach (JsonNode? node in json["files"]!.AsArray())
-                {
-                    JsonObject file = node!.AsObject();
-                    if (file["path"]!.GetValue<string>() == "recovery/TB322FC.json")
-                        file["role"] = "kernel";
-                }
             }
             else
             {

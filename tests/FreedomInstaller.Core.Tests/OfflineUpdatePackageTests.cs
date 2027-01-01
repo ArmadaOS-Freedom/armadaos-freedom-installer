@@ -127,6 +127,26 @@ public sealed partial class OfflineUpdatePackageTests : IDisposable
         Assert.Empty(Directory.EnumerateFileSystemEntries(work));
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    public async Task SignedImportSkipsUnusableMaterialsForAnotherModel(int parts)
+    {
+        var c = new Case(Path.Combine(root, "other-model"), parts, mutateDescriptor: json =>
+        {
+            json["supportedModels"]!.AsArray().Insert(0, "TB999XX");
+            json["modelManifests"]!["TB999XX"] = "models/TB999XX/missing.json";
+            json["armadaBootCapsules"] = new JsonObject { ["TB999XX"] = new JsonObject() };
+        });
+        var work = Directory.CreateDirectory(Path.Combine(root, "other-model-work")).FullName;
+        var source = parts == 0 ? c.ArchivePath : c.Part(1);
+
+        using var imported = await Import(source, Model, "1.0.0", work, c.Verify);
+        Assert.Equal(Model, imported.DeviceModel);
+        Assert.Throws<InvalidDataException>(() =>
+            imported.Descriptor.RequireOperation("TB999XX", "offline-upgrade", "1.0.0"));
+    }
+
     [Fact]
     public async Task SignedDescriptorWithUnindexedRecoveryManifestIsRejectedWithoutStaging()
     {
