@@ -167,6 +167,16 @@ public sealed partial class OfflineUpdatePackageTests
         Assert.Equal(["info"], server.Methods);
     }
 
+    [Theory]
+    [InlineData("""{"actualSlot":"a","inactiveSlot":"b"}""")]
+    [InlineData("""{"bootContext":"legacy-controller","selectedSlot":"b"}""")]
+    [InlineData("""{"bootSource":"armada_boot","actualSlot":null,"inactiveSlot":null}""")]
+    public void WujiInstallOnly_RejectsOfflineUpgradeReports(string report)
+    {
+        using var info = JsonDocument.Parse(report);
+        Assert.False(OfflineUpdateTransfer.AcceptsBootReport(info.RootElement, "TB324ZC"));
+    }
+
     [Fact]
     public async Task Transfer_Legacy07InfoAndReceipts_AreAcceptedForBothSlotFlow()
     {

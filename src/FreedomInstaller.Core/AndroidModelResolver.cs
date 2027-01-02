@@ -73,6 +73,7 @@ public static class AndroidModelResolver
             "elden" or "elden_prc_wifi" => "TB322FC",
             "baldur" or "baldur_prc_wifi" => "TB323FU",
             "topaz" or "topaz_prc_wifi" => "TB710FU",
+            "wuji" or "wuji_prc_wifi" => "TB324ZC",
             _ => null,
         });
 }

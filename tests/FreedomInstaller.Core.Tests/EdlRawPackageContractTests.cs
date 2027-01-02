@@ -168,19 +168,57 @@ public sealed class EdlRawPackageContractTests
     }
 
     [Fact]
+    public void ReadEdlRawContract_AcceptsWujiMetadataAndArmadaBootRecipe()
+    {
+        using var fixture = EdlRawFixture.Create();
+        var metadata = fixture.ReadMetadata();
+        metadata["deviceModel"] = "TB324ZC";
+        var compatible = metadata["compatible"]!.AsObject();
+        compatible["soc"] = "SM8850";
+        compatible["device"] = "wuji";
+        Recipe(metadata)["linuxBootSource"] = "armada-boot-v1";
+        fixture.WriteMetadata(metadata);
+
+        var contract = PackageReader.ReadEdlRawContract(fixture.Path, "TB324ZC");
+
+        Assert.Equal("TB324ZC", contract.DeviceModel);
+        Assert.True(contract.BootRecipe.UsesArmadaBoot);
+    }
+
+    [Fact]
+    public void WujiRequiresTheDiskBootRecipe()
+    {
+        using var fixture = EdlRawFixture.Create();
+        var metadata = fixture.ReadMetadata();
+        metadata["deviceModel"] = "TB324ZC";
+        var compatible = metadata["compatible"]!.AsObject();
+        compatible["soc"] = "SM8850";
+        compatible["device"] = "wuji";
+        Recipe(metadata).Remove("linuxBootSource");
+        fixture.WriteMetadata(metadata);
+
+        var error = Assert.Throws<InvalidDataException>(() => PackageReader.ReadEdlRawContract(fixture.Path, "TB324ZC"));
+        Assert.Contains("linuxBootSource", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void ArmadaBootModels_FollowTheFreedomDiskBootTable()
     {
         Assert.Equal(1u, ArmadaBootModels.BoardId("TB322FC"));
         Assert.Equal(2u, ArmadaBootModels.BoardId("TB323FU"));
         Assert.Equal(3u, ArmadaBootModels.BoardId("TB710FU"));
+        Assert.Equal(4u, ArmadaBootModels.BoardId("TB324ZC"));
         Assert.Equal("/armada/boot/TB710FU", ArmadaBootModels.BootRoot("TB710FU"));
         Assert.Throws<InvalidDataException>(() => ArmadaBootModels.BoardId("tb710fu"));
         Assert.Throws<InvalidDataException>(() => ArmadaBootModels.BootRoot("TB999XX"));
 
-        // TB710FU has only the disk boot; the Y700 boards keep both paths.
+        // TB710FU and TB324ZC have only the disk boot; the other Y700 boards keep both paths.
         Assert.True(ArmadaBootModels.IsArmadaBootOnly("TB710FU"));
+        Assert.True(ArmadaBootModels.IsArmadaBootOnly("TB324ZC"));
         Assert.False(ArmadaBootModels.IsArmadaBootOnly("TB322FC"));
         Assert.False(ArmadaBootModels.IsArmadaBootOnly("TB323FU"));
+        Assert.False(ArmadaBootModels.OfflineUpgradePathAllowed("TB324ZC", armadaBootSource: true));
+        Assert.False(ArmadaBootModels.OfflineUpgradePathAllowed("TB324ZC", armadaBootSource: false));
         Assert.True(ArmadaBootModels.OfflineUpgradePathAllowed("TB710FU", armadaBootSource: true));
         Assert.False(ArmadaBootModels.OfflineUpgradePathAllowed("TB710FU", armadaBootSource: false));
         Assert.True(ArmadaBootModels.OfflineUpgradePathAllowed("TB323FU", armadaBootSource: false));

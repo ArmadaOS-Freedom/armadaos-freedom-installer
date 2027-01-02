@@ -519,9 +519,12 @@ public sealed class InternalInstallDeviceCheckTests
     [InlineData("TB322FC", "elden_prc_wifi", 1, false)]
     [InlineData("TB323FU", "fixture-unmapped-board", 1, false)]
     [InlineData("TB710FU", "topaz_prc_wifi", 0, false)]
+    [InlineData("TB324ZC", "wuji_prc_wifi", 1, false)]
+    [InlineData("TB324ZC", "wuji", 1, false)]
     [InlineData("TB322FC", "elden_prc_wifi", 1, true)]
     [InlineData("TB323FU", "fixture-unmapped-board", 1, true)]
     [InlineData("TB710FU", "topaz_prc_wifi", 0, true)]
+    [InlineData("TB324ZC", "wuji_prc_wifi", 1, true)]
     public async Task Check_PortRomKeepsCanonicalModelAcrossDeviceSpecificFastbootReturn(string model, string product, int expectedFastbootReboots, bool mixedBootimage)
     {
         var runner = new DeviceCheckRunner(Serial, new DeviceCheckClock(), model: model, displayId: "ported-ROM")
@@ -697,6 +700,20 @@ public sealed class InternalInstallDeviceCheckTests
 
         Assert.False(result.Succeeded);
         Assert.Equal(AndroidReturnState.Verified, result.AndroidReturn);
+    }
+
+    [Fact]
+    public async Task Check_Tb324zcRejectsAForeignProduct()
+    {
+        var runner = new DeviceCheckRunner(Serial, new DeviceCheckClock(), model: "TB324ZC")
+        {
+            FastbootProductValue = "baldur_prc_wifi",
+        };
+        var result = await CreateCheck(runner).CheckAsync(Serial);
+
+        Assert.False(result.Succeeded);
+        Assert.Equal(AndroidReturnState.Verified, result.AndroidReturn);
+        Assert.Equal(1, runner.FastbootReboots);
     }
 
     [Fact]

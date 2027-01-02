@@ -52,7 +52,7 @@ public static class InstallationReadiness
 
             if (!DeviceProbe.IsSupportedModel(identity.Model))
             {
-                reasons.Add($"设备型号 {Describe(identity.Model)} 不在支持列表（TB322FC / TB323FU / TB710FU）内。");
+                reasons.Add($"设备型号 {Describe(identity.Model)} 不在支持列表（TB322FC / TB323FU / TB710FU / TB324ZC）内。");
             }
             else if (DeviceModelRoutes.IsWriteRoutePending(DeviceProbe.CanonicalModel(identity.Model)))
             {

@@ -103,8 +103,10 @@ class MacPrepareTests(unittest.TestCase):
 
     def test_packages_every_profile_for_macos_with_fresh_pins(self):
         record, calls = self._prepare()
-        self.assertEqual([ns.profile for ns in calls], ["tb322fc", "tb323fu", "tb710fu"])
+        self.assertEqual([ns.profile for ns in calls], ["tb322fc", "tb323fu", "tb710fu", "tb324zc"])
         for ns in calls:
+            if ns.profile == "tb324zc":
+                self.assertEqual(Path(ns.loader_root), (self.repo_root / "vendor/qualcomm/tb324zc").resolve())
             self.assertEqual(ns.platform, "macos-arm64")
             self.assertEqual(Path(ns.python).read_bytes(), b"pythonMacos\n")
             self.assertEqual(Path(ns.build_pins_json), Path(record["toolPinsJson"]))

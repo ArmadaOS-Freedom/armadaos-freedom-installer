@@ -32,6 +32,9 @@ public sealed class EdlRawDtbValidatorTests
     private const string Tb710fuNormalArgs = "console=ttyMSM0,115200n8 androidboot.hardware=qcom";
     private const string Tb710fuDiagnosticArgs = "console=ttyMSM0,115200n8 armada.diag=1";
     private static readonly string[] Tb710fuCompatible = { "lenovo,tb710fu", "qcom,sm8650" };
+    private const string WujiModel = "TB324ZC";
+    private const string WujiNormalArgs = "console=ttyMSM0,115200n8 androidboot.hardware=wuji";
+    private static readonly string[] WujiCompatible = { "lenovo,wuji", "qcom,kaanapali" };
 
     [Fact]
     public void G4NormalProducesFactsForBootBuilderProtocolOne()
@@ -436,14 +439,41 @@ public sealed class EdlRawDtbValidatorTests
     [Fact]
     public void Y700ForeignTokenListsAreNotTightenedAgainstTb710fu()
     {
-        // Documented non-tightening: G4/G5 keep exactly their previous foreign pair, so an extra
-        // lenovo,tb710fu token next to a complete G4 pair is still accepted as G4.
+        // G4/G5 keep exactly their previous foreign pair, so an extra lenovo,tb710fu token next to a
+        // complete G4 pair is still accepted as G4.
         byte[] blob = CreateValidBlob(
             new[] { "lenovo,elden", "lenovo,tb710fu", "qcom,sm8750" }, G4NormalArgs, "os", 5);
 
         EdlRawDtbEvidence evidence = EdlRawDtbValidator.Validate(blob, G4NormalArgs, EdlRawDtbKind.Normal, G4Model);
 
         Assert.Equal(G4Model, evidence.DeviceModel);
+    }
+
+    [Fact]
+    public void WujiCompatiblePair_IsAccepted()
+    {
+        byte[] blob = CreateValidBlob(WujiCompatible, WujiNormalArgs, "os", 5);
+
+        EdlRawDtbEvidence evidence = EdlRawDtbValidator.Validate(
+            blob, WujiNormalArgs, EdlRawDtbKind.Normal, WujiModel);
+
+        Assert.Equal(WujiModel, evidence.DeviceModel);
+        Assert.Equal(WujiCompatible, evidence.Compatible);
+    }
+
+    [Theory]
+    [InlineData("lenovo,elden")]
+    [InlineData("lenovo,baldur")]
+    [InlineData("lenovo,tb710fu")]
+    [InlineData("qcom,sm8750")]
+    [InlineData("qcom,sm8650")]
+    public void WujiRejectsForeignDeviceAndSocTokens(string foreignToken)
+    {
+        byte[] blob = CreateValidBlob(
+            new[] { "lenovo,wuji", "qcom,kaanapali", foreignToken }, WujiNormalArgs, "os", 5);
+
+        Assert.Throws<InvalidDataException>(() =>
+            EdlRawDtbValidator.Validate(blob, WujiNormalArgs, EdlRawDtbKind.Normal, WujiModel));
     }
 
     [Theory]

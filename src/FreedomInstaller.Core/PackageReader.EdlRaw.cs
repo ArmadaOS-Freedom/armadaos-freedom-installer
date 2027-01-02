@@ -929,7 +929,7 @@ public static partial class PackageReader
         // Wire-optional: bootRecipe.linuxBootSource
         // - absent => legacy embedded boot (UsesArmadaBoot = false), no hash/canonical change
         // - present => must be JSON string, exactly "armada-boot-v1", and the board must have the ARMADA_BOOT
-        //   disk boot (TB322FC, TB323FU or TB710FU; ArmadaBootModels)
+        //   disk boot (TB322FC, TB323FU, TB710FU or TB324ZC; ArmadaBootModels)
         var usesArmadaBoot = false;
         if (recipe.TryGetProperty("linuxBootSource", out var bootSource))
         {
@@ -949,7 +949,7 @@ public static partial class PackageReader
             if (!ArmadaBootModels.HasDiskBoot(deviceModel))
             {
                 throw new InvalidDataException(
-                    $"bootRecipe.linuxBootSource 仅允许用于 TB322FC、TB323FU 或 TB710FU，实际为 {deviceModel}。");
+                    $"bootRecipe.linuxBootSource 仅允许用于 TB322FC、TB323FU、TB710FU 或 TB324ZC，实际为 {deviceModel}。");
             }
 
             if (!string.Equals(deployment.Kind, EdlRawDeploymentKindName, StringComparison.Ordinal))
@@ -959,6 +959,10 @@ public static partial class PackageReader
             }
 
             usesArmadaBoot = true;
+        }
+        else if (deviceModel == "TB324ZC")
+        {
+            throw new InvalidDataException("TB324ZC 的 bootRecipe.linuxBootSource 必须为 armada-boot-v1。");
         }
 
         return new EdlRawBootRecipe(bootUuid, rootUuid, normal, diagnostic, defaultEntry, usesArmadaBoot);

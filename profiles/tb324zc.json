@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "model": "TB324ZC",
+  "codename": "wuji",
+  "platform": "SM8850",
+  "maintenanceValidated": false,
+  "androidMinimumGiB": null,
+  "compatibleCandidates": [
+    {
+      "model": "TB324ZC",
+      "codename": "wuji",
+      "platform": "SM8850"
+    }
+  ],
+  "notes": "Wuji DVT2 installs kShimC in both boot slots. With an unlocked bootloader, either slot can start Linux from ARMADA_BOOT."
+}

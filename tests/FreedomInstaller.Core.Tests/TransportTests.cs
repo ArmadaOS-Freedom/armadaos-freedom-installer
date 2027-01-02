@@ -151,7 +151,7 @@ public sealed class TransportTests
     }
 
     [Fact]
-    public async Task ReadAdbIdentity_UnsupportedModel_Throws()
+    public async Task ReadAdbIdentity_Tb324zc_IsIdentifiedAndLeavesBootloaderUnknown()
     {
         var runner = new FakeCommandRunner();
         runner.Expect(
@@ -159,10 +159,11 @@ public sealed class TransportTests
             new[] { "-s", Serial, "shell", "getprop" },
             new ProcessResult(0, "[ro.product.model]: [TB324ZC]\n", string.Empty));
 
-        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => TransportFor(runner).ReadAdbIdentityAsync(Serial));
+        var identity = await TransportFor(runner).ReadAdbIdentityAsync(Serial);
 
-        Assert.False(string.IsNullOrWhiteSpace(exception.Message));
+        Assert.Equal("TB324ZC", identity.Model);
+        Assert.Equal(BootloaderState.Unknown, identity.BootloaderState);
+        Assert.Equal(1, runner.CommandCount);
     }
 
     [Fact]

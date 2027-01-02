@@ -45,6 +45,7 @@ public sealed class AndroidModelResolutionTests
     [InlineData("TB322FC")]
     [InlineData("TB323FU")]
     [InlineData("TB710FU")]
+    [InlineData("TB324ZC")]
     public async Task BootimageHintOverridesXiaomiSurface_AllSupportedModels(string model)
     {
         var dump =
@@ -64,6 +65,7 @@ public sealed class AndroidModelResolutionTests
     [InlineData("TB322FC")]
     [InlineData("TB323FU")]
     [InlineData("TB710FU")]
+    [InlineData("TB324ZC")]
     public async Task AttestationHintOnly_IdentifiesAllSupportedModels(string model)
     {
         var dump =
@@ -122,6 +124,7 @@ public sealed class AndroidModelResolutionTests
     [InlineData("TB322FC", "elden")]
     [InlineData("TB323FU", "baldur")]
     [InlineData("TB710FU", "topaz")]
+    [InlineData("TB324ZC", "wuji")]
     public async Task LenovoBoardCodenamesAgreeWithBootimageModel(string model, string board)
     {
         var dump = Prop("ro.product.model", "25091RP04C")

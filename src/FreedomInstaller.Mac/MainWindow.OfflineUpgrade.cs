@@ -2025,6 +2025,7 @@ public partial class MainWindow
         "TB322FC" => M("Static.ModelName.Tb322fc"),
         "TB323FU" => M("Static.ModelName.Tb323fu"),
         "TB710FU" => M("Static.ModelName.Tb710fu"),
+        "TB324ZC" => M("Static.ModelName.Tb324zc"),
         _ => M("Dynamic.OfflineUpdate.Value", string.IsNullOrWhiteSpace(model) ? "?" : model)
     };
 

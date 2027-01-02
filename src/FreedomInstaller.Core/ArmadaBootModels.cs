@@ -10,9 +10,7 @@ namespace FreedomInstaller.Core;
 /// table (system_files/usr/lib/armada/updates/models.py: <c>disk_boot</c>, <c>DISK_BOOT_BOARDS</c>) and the
 /// kShimC board table (<c>/armada/boot/&lt;model&gt;/manifest.bin</c>).
 /// <para>
-/// TB710FU only has this path: it never takes the raw mirrored Boot update (no
-/// <see cref="LinuxRuntimeContract.RequiresMirrorMarker"/>), so its offline upgrade is accepted only from a
-/// device that reports <c>bootSource=armada_boot</c>.
+/// TB710FU and TB324ZC use disk boot only. Offline upgrades are a separate model capability.
 /// </para>
 /// </summary>
 public static class ArmadaBootModels
@@ -22,19 +20,20 @@ public static class ArmadaBootModels
         ["TB322FC"] = 1,
         ["TB323FU"] = 2,
         ["TB710FU"] = 3,
+        ["TB324ZC"] = 4,
     };
 
     private static readonly HashSet<string> ArmadaBootOnly = new(StringComparer.Ordinal)
     {
         "TB710FU",
+        "TB324ZC",
     };
 
     /// <summary>True when the exact canonical <paramref name="model"/> has the ARMADA_BOOT disk boot.</summary>
     public static bool HasDiskBoot(string? model) => model is not null && BoardIds.ContainsKey(model);
 
     /// <summary>
-    /// True when the exact canonical <paramref name="model"/> updates only through ARMADA_BOOT and has no raw
-    /// Android Boot update path.
+    /// True when the model uses only ARMADA_BOOT. This does not grant offline upgrade support.
     /// </summary>
     public static bool IsArmadaBootOnly(string? model) => model is not null && ArmadaBootOnly.Contains(model);
 
@@ -53,7 +52,8 @@ public static class ArmadaBootModels
     /// offline-upgrade model accepts either path.
     /// </summary>
     public static bool OfflineUpgradePathAllowed(string? model, bool armadaBootSource) =>
-        armadaBootSource ? HasDiskBoot(model) : !IsArmadaBootOnly(model);
+        UpdatePackageDescriptor.SupportsOfflineUpgrade(model)
+        && (armadaBootSource ? HasDiskBoot(model) : !IsArmadaBootOnly(model));
 
     private static string ModelOrThrow(string model)
     {

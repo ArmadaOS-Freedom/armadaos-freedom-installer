@@ -14,7 +14,7 @@
 
 机身首装从本机 GPT 选择 TrustZone 固件及其配套分区，同时保存已有的 `persist`、`cdt`、`modemst1/2`、`fsg`、`fsc`。如果有 `ddr` 和 `fs_bkup`，也将其纳入板内归档。旧备份按原有清单验证，复用已有板内恢复区时不会补写。硬件密钥和 RPMB 不属于 GPT 分区。
 
-已核对 Y700 四代（TB322FC）、Y700 五代（TB323FU）和小新 Pad Pro GT（TB710FU）。三款样本均有 `ddr`、`storsec`、`tzsc`，以及 `tz`、`hyp`、`keymaster`、`uefisecapp`、`spuservice` 的 A/B 两槽。五代样本另有 `fs_bkup`，以及 `tme_fw`、`tme_config`、`tme_seq_patch`、`tz_ac_config`、`tz_qti_config`、`hyp_ac_config` 的 A/B 两槽。安装时按本机 GPT 确定实际读取范围。
+已核对 Y700 四代（TB322FC）、Y700 五代（TB323FU）、无极 DVT2（TB324ZC）和小新 Pad Pro GT（TB710FU）。四款样本均有 `ddr`、`storsec`、`tzsc`，以及 `tz`、`hyp`、`keymaster`、`uefisecapp`、`spuservice` 的 A/B 两槽。五代和无极样本另有 `fs_bkup`，以及 `tme_fw`、`tme_config`、`tme_seq_patch`、`tz_ac_config`、`tz_qti_config`、`hyp_ac_config` 的 A/B 两槽。无极在 LUN0 保留 `proinfo`，基础备份包含 36 个分区和六对 GPT。安装时按本机 GPT 确定实际读取范围。
 
 | 区域 | 内容 |
 | --- | --- |
@@ -25,7 +25,7 @@
 
 v3 的描述符绑定恢复分区 UUID、安装 UUID、型号和载荷边界。恢复校验仍验证压缩载荷、描述符及保留区；设置槽可被启动器交替更新，不能因此将完整恢复资料判定为损坏。v2 则继续要求载荷后的区域全部为零。
 
-完整字节协议及各型号启动器支持范围见[启动器存储设置](https://github.com/ArmadaOS-Freedom/armadaos-freedom/blob/main/devices/lenovo-tb323fu/boot/kshim-success-source/docs/storage-settings.md)。目录名不代表所有型号都启用了相同功能。TB710FU 使用启动器设置区型号编号 3（kShimC `device_board` 枚举中的空闲值；不认识它的旧版 kShimC 按未知型号处理）。
+完整字节协议及各型号启动器支持范围见[启动器存储设置](https://github.com/ArmadaOS-Freedom/armadaos-freedom/blob/main/devices/lenovo-tb323fu/boot/kshim-success-source/docs/storage-settings.md)。目录名不代表所有型号都启用了相同功能。TB710FU 的设置区型号编号为 3，TB324ZC 为 4。
 
 对应代码：`InternalInstallArtifacts` 负责生成和验证，`BootSettingsRegion` 定义 v3 设置区，`InternalInstallPreparationContext` 在写入前绑定备份与安装计划。`maintenance/BackupSettingsUpgrade` 是旧 v2 镜像的离线升级准备工具，仅输出经校验的修改区域，不直接刷写设备。
 
@@ -53,15 +53,20 @@ TB322FC/TB323FU 的新系统双槽策略要求目标运行时二进制保留精�
 `ARMADA_LINUX_MIRROR_V1`。安装包的 `runtime` 角色在导入校验时检查该标记；
 安装器的原始引导候选构建在调用原生打包工具之前再次检查同一字节。缺少标记的旧运行时、旧签名包或回滚目标会被拒绝，而不会静默继承可能仍会控制 Android 槽位的旧行为。
 
-该检查只证明运行时来自带标记的构建，不构成签名、设备或启动授权。TB710FU
+该检查只证明运行时来自带标记的构建，不构成签名、设备或启动授权。TB710FU、TB324ZC
 和 TF 卡包不在该策略范围内，旧部署的只读信息查询也不受影响。
 
 ## ARMADA_BOOT 磁盘启动机型
 
-`bootRecipe.linuxBootSource = "armada-boot-v1"` 只允许用于 TB322FC、TB323FU 和 TB710FU（`ArmadaBootModels`，
+`bootRecipe.linuxBootSource = "armada-boot-v1"` 适用于 TB322FC、TB323FU、TB710FU 和 TB324ZC（`ArmadaBootModels`，
 与 Freedom 能力表的 `disk_boot` 一致）。启动器从 `ARMADA_BOOT` 的 `/armada/boot/<型号>/` 读取签名清单、签名和机型 DTB，
-清单板号依次为 1、2、3；安装时校验 `ARMADA_BOOT` 镜像中的清单板号与安装包型号一致。统一包的 `armadaBootCapsules`
-同样只接受这三个型号，且型号必须在 `supportedModels` 内。
+清单板号依次为 1、2、3、4；安装时校验 `ARMADA_BOOT` 镜像中的清单板号与安装包型号一致。统一包的 `armadaBootCapsules`
+中的型号必须在 `supportedModels` 内。
+
+TB324ZC（无极 DVT2）机身安装时，用同一份 kShimC 和各槽自己的 Android 启动材料分别构建两个引导镜像。
+安装器依次写入并回读校验 `boot_b`、`boot_a`，保留原来的 Android 活动槽。
+引导加载程序已解锁且屏幕、存储匹配时，A、B 两槽均可进入 Linux 菜单，普通和诊断入口共用 `ARMADA_BOOT` 上的启动文件。
+双槽启动需要系统包中包含支持双槽的 kShimC。通用包声明的离线升级能力不适用于 TB324ZC。
 
 TB710FU 只有 `ARMADA_BOOT` 这一条更新路径，没有旧的 raw-Boot 双槽更新：
 

@@ -8,7 +8,7 @@ Phases
 3. compile all three tools from checked-in source
 4. extract libusb + combined LICENSE, hash fresh tool outputs, generate pins
 5. build Qualcomm driver ZIP
-6. package the G4, G5 and TB710FU EDL toolchains via package_edl
+6. package the G4, G5, TB710FU and TB324ZC EDL toolchains via package_edl
 7. emit MSBuild props + build record (atomic last-success pointers)
 
 After prepare(), the CLI optionally runs `dotnet publish` of the WPF app against
@@ -43,6 +43,7 @@ _PROPERTY_NAMES = (
     "BundledEdlArchive",
     "BundledEdlG5Archive",
     "BundledEdlTb710fuArchive",
+    "BundledEdlTb324zcArchive",
     "BundledQualcommDriverArchive",
     "BundledAndroidDriverArchive",
     "BundledEdlRawPacker",
@@ -508,7 +509,7 @@ def prepare(repo_root, work_dir, manifest_path=None):
     android_driver_zip = run_dir / "android-driver.zip"
     _build_android_driver_zip(repo_root, android_driver_zip)
 
-    # --- Phase 6: package G4 / G5 / TB710FU -------------------------------
+    # --- Phase 6: package G4 / G5 / TB710FU / TB324ZC -------------------------------
     python_zip = fetched["python"]
     avb = repo_root / "maintenance" / "avb_stock.py"
     avb_cli = repo_root / "maintenance" / "avb_stock_cli.py"
@@ -524,12 +525,16 @@ def prepare(repo_root, work_dir, manifest_path=None):
             raise SystemExit(f"package error: missing repository script {p}")
 
     firehose_melf = repo_root / "vendor" / "qualcomm" / "g4" / "firehose.melf"
-    g5_root = repo_root / "vendor" / "qualcomm" / "g5"
+    loader_roots = {
+        "tb323fu": repo_root / "vendor" / "qualcomm" / "g5",
+        "tb324zc": repo_root / "vendor" / "qualcomm" / "tb324zc",
+    }
     tb710fu_firehose = repo_root / "vendor" / "qualcomm" / "tb710fu" / "firehose.melf"
     if not firehose_melf.is_file():
         raise SystemExit(f"package error: missing G4 firehose {firehose_melf}")
-    if not g5_root.is_dir():
-        raise SystemExit(f"package error: missing G5 loader root {g5_root}")
+    for model, loader_root in loader_roots.items():
+        if not loader_root.is_dir():
+            raise SystemExit(f"package error: missing {model} loader root {loader_root}")
     if not tb710fu_firehose.is_file():
         raise SystemExit(f"package error: missing TB710FU firehose {tb710fu_firehose}")
 
@@ -552,7 +557,7 @@ def prepare(repo_root, work_dir, manifest_path=None):
                 else str(tb710fu_firehose.resolve()) if profile == "tb710fu"
                 else None
             ),
-            "loader_root": str(g5_root.resolve()) if profile == "tb323fu" else None,
+            "loader_root": str(loader_roots[profile].resolve()) if profile in loader_roots else None,
             "output": str(Path(output).resolve()),
             "build_pins_json": str(tool_pins_json_path.resolve()),
         }
@@ -565,6 +570,8 @@ def prepare(repo_root, work_dir, manifest_path=None):
     g5_report = _package("tb323fu", g5_out)
     tb710fu_out = packages_dir / "freedom-tb710fu.zip"
     tb710fu_report = _package("tb710fu", tb710fu_out)
+    wuji_out = packages_dir / "freedom-tb324zc.zip"
+    _package("tb324zc", wuji_out)
 
     # --- Phase 7: props + record ----------------------------------------
     inputs = {
@@ -572,6 +579,7 @@ def prepare(repo_root, work_dir, manifest_path=None):
         "BundledEdlArchive": str(g4_out.resolve()),
         "BundledEdlG5Archive": str(g5_out.resolve()),
         "BundledEdlTb710fuArchive": str(tb710fu_out.resolve()),
+        "BundledEdlTb324zcArchive": str(wuji_out.resolve()),
         "BundledQualcommDriverArchive": str(driver_zip.resolve()),
         "BundledAndroidDriverArchive": str(android_driver_zip.resolve()),
         "BundledEdlRawPacker": str(packer_exe.resolve()),
@@ -625,6 +633,7 @@ def prepare(repo_root, work_dir, manifest_path=None):
             "tb322fc": str(g4_out.resolve()),
             "tb323fu": str(g5_out.resolve()),
             "tb710fu": str(tb710fu_out.resolve()),
+            "tb324zc": str(wuji_out.resolve()),
         },
         "sources": sources_meta,
         "sourceFiles": source_digest,

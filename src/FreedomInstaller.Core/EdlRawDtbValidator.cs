@@ -89,15 +89,22 @@ public static class EdlRawDtbValidator
     private const string ModelTb710fu = "TB710FU";
     private const string Tb710fuDeviceToken = "lenovo,tb710fu";
     private const string Tb710fuSocToken = "qcom,sm8650";
+    private const string ModelWuji = "TB324ZC";
+    private const string WujiDeviceToken = "lenovo,wuji";
+    private const string WujiSocToken = "qcom,kaanapali";
 
-    // The foreign tokens of each model. G4 and G5 keep exactly their previous pair (the other generation's
-    // device and SoC token); TB710FU rejects every Y700 device token and every Y700 SoC token, including the
-    // model-name and sm8850 aliases. A G4/G5 blob is deliberately not tightened against lenovo,tb710fu.
+    // Keep the established G4/G5 foreign-token policy unchanged. Wuji rejects the other supported
+    // device tokens and the SoC tokens that are not its required qcom,kaanapali pair.
     private static readonly string[] G4ForeignTokens = { G5DeviceToken, G5SocToken };
     private static readonly string[] G5ForeignTokens = { G4DeviceToken, G4SocToken };
     private static readonly string[] Tb710fuForeignTokens =
     {
         G4DeviceToken, "lenovo,tb322fc", G5DeviceToken, "lenovo,tb323fu", G4SocToken, "qcom,sm8850", G5SocToken,
+    };
+    private static readonly string[] WujiForeignTokens =
+    {
+        G4DeviceToken, "lenovo,tb322fc", G5DeviceToken, "lenovo,tb323fu", Tb710fuDeviceToken,
+        G4SocToken, Tb710fuSocToken,
     };
 
     private const string NormalStage = "os";
@@ -286,10 +293,14 @@ public static class EdlRawDtbValidator
         {
             (requiredDevice, requiredSoc, foreignTokens) = (Tb710fuDeviceToken, Tb710fuSocToken, Tb710fuForeignTokens);
         }
+        else if (string.Equals(expectedModel, ModelWuji, StringComparison.Ordinal))
+        {
+            (requiredDevice, requiredSoc, foreignTokens) = (WujiDeviceToken, WujiSocToken, WujiForeignTokens);
+        }
         else
         {
             throw new ArgumentException(
-                "Expected model must be exactly TB322FC, TB323FU or TB710FU.", nameof(expectedModel));
+                "Expected model must be exactly TB322FC, TB323FU, TB710FU or TB324ZC.", nameof(expectedModel));
         }
 
         ValidateExpectedBootArgs(expectedBootArgs);

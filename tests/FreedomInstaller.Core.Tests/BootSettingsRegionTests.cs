@@ -32,6 +32,7 @@ public sealed class BootSettingsRegionTests
     [InlineData("TB322FC", 1u)]
     [InlineData("TB323FU", 2u)]
     [InlineData("TB710FU", 3u)]
+    [InlineData("TB324ZC", 4u)]
     public void Descriptor_matches_the_bootloader_wire_format(string model, uint board)
     {
         var d = Descriptor(model);
@@ -164,6 +165,7 @@ public sealed class BootSettingsRegionTests
     [InlineData("TB322FC", 1u)]
     [InlineData("TB323FU", 2u)]
     [InlineData("TB710FU", 3u)]
+    [InlineData("TB324ZC", 4u)]
     public void Trial_descriptor_matches_version3_wire_format_and_preserves_v1_default(string model, uint board)
     {
         Assert.Equal(1u, BinaryPrimitives.ReadUInt32LittleEndian(Descriptor(model).AsSpan(8)));
@@ -198,6 +200,7 @@ public sealed class BootSettingsRegionTests
     [InlineData("TB322FC")]
     [InlineData("TB323FU")]
     [InlineData("TB710FU")]
+    [InlineData("TB324ZC")]
     public void Version3_settings_logs_and_trial_writes_do_not_invalidate_recovery(string model)
     {
         var region = new byte[65536];

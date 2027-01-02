@@ -75,6 +75,10 @@
   <ItemGroup Condition="'$(BundledEdlTb710fuArchive)' != '' and Exists('$(BundledEdlTb710fuArchive)')">
     <EmbeddedResource Include="$(BundledEdlTb710fuArchive)" LogicalName="FreedomInstaller.EdlTools.TB710FU.zip" />
   </ItemGroup>
+
+  <ItemGroup Condition="'$(BundledEdlTb324zcArchive)' != '' and Exists('$(BundledEdlTb324zcArchive)')">
+    <EmbeddedResource Include="$(BundledEdlTb324zcArchive)" LogicalName="FreedomInstaller.EdlTools.TB324ZC.zip" />
+  </ItemGroup>
   <ItemGroup Condition="'$(BundledEdlArchive)' != '' and Exists('$(BundledEdlArchive)')">
     <EmbeddedResource Include="$(BundledEdlArchive)" LogicalName="FreedomInstaller.EdlTools.zip" />
   </ItemGroup>

@@ -78,7 +78,7 @@ public sealed class MaintenanceEntry
         if (!IsSupportedAndroidModel(identity.Model))
         {
             throw new InvalidOperationException(
-                $"Unsupported model '{identity.Model}': expected {MaintenanceProfiles.Model}, TB323FU or TB710FU.");
+                $"Unsupported model '{identity.Model}': expected {MaintenanceProfiles.Model}, TB323FU, TB710FU or TB324ZC.");
         }
 
         string serial = RequireNonEmpty(identity.Serial, "Android serial");
@@ -421,7 +421,8 @@ public sealed class MaintenanceEntry
     private static bool IsSupportedAndroidModel(string? model)
         => string.Equals(model, MaintenanceProfiles.Model, StringComparison.OrdinalIgnoreCase)
             || string.Equals(model, "TB323FU", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(model, DeviceModelRoutes.Tb710fuModel, StringComparison.OrdinalIgnoreCase);
+            || string.Equals(model, DeviceModelRoutes.Tb710fuModel, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(model, "TB324ZC", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsUnlockedValue(string value)
         => string.Equals(value, "yes", StringComparison.OrdinalIgnoreCase)
