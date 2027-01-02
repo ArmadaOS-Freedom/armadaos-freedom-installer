@@ -12,5 +12,5 @@
       "platform": "SM8850"
     }
   ],
-  "notes": "Wuji DVT2 uses kShimC disk boot on internal storage. The current launcher supports Linux on the unlocked B slot."
+  "notes": "Wuji DVT2 installs kShimC in both boot slots. With an unlocked bootloader, either slot can start Linux from ARMADA_BOOT."
 }

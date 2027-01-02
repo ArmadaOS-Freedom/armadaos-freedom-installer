@@ -299,13 +299,14 @@ public sealed class UiTextTests
     }
 
     [Theory]
-    [InlineData("zh-CN", "已解锁的 B 槽")]
-    [InlineData("en", "slot B with an unlocked bootloader")]
-    public void WujiInstallExplainsTheCurrentLauncherRequirement(string language, string requirement)
+    [InlineData("zh-CN", "A、B 两槽", "解锁")]
+    [InlineData("en", "both slots", "unlocked bootloader")]
+    public void WujiInstallExplainsBothSlotsAndUnlock(string language, string slots, string requirement)
     {
         var text = new UiText(language);
         var message = text.Get(UiText.InternalInstallRouteKey("TB324ZC"));
         Assert.Contains("kShimC", message, StringComparison.Ordinal);
+        Assert.Contains(slots, message, StringComparison.Ordinal);
         Assert.Contains(requirement, message, StringComparison.Ordinal);
         Assert.Equal("Dynamic.InternalInstall.Check.RoutePassed", UiText.InternalInstallRouteKey("TB323FU"));
     }

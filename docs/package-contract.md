@@ -63,9 +63,10 @@ TB322FC/TB323FU 的新系统双槽策略要求目标运行时二进制保留精�
 清单板号依次为 1、2、3、4；安装时校验 `ARMADA_BOOT` 镜像中的清单板号与安装包型号一致。统一包的 `armadaBootCapsules`
 中的型号必须在 `supportedModels` 内。
 
-TB324ZC（无极 DVT2）使用完整包中的 kShimC 和 ARMADA_BOOT。机身安装为 A/B 两槽分别保留各自的原厂 Android 启动材料，
-Linux 普通和诊断入口共用磁盘上的启动文件。当前无极版 kShimC 仅在已解锁的 B 槽且屏幕、存储匹配时进入 Linux 菜单。
-安装器不切换 Android 活动槽。通用包声明的离线升级能力不适用于 TB324ZC。
+TB324ZC（无极 DVT2）机身安装时，用同一份 kShimC 和各槽自己的 Android 启动材料分别构建两个引导镜像。
+安装器依次写入并回读校验 `boot_b`、`boot_a`，保留原来的 Android 活动槽。
+引导加载程序已解锁且屏幕、存储匹配时，A、B 两槽均可进入 Linux 菜单，普通和诊断入口共用 `ARMADA_BOOT` 上的启动文件。
+双槽启动需要系统包中包含支持双槽的 kShimC。通用包声明的离线升级能力不适用于 TB324ZC。
 
 TB710FU 只有 `ARMADA_BOOT` 这一条更新路径，没有旧的 raw-Boot 双槽更新：
 

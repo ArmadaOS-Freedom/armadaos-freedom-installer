@@ -231,6 +231,8 @@ public sealed class EdlRawBootBuilderTests
         SlotFixture slotB = CreateSlot(workspace, "b", 0x71);
 
         Assert.True(package.Contract.BootRecipe.UsesArmadaBoot);
+        Assert.NotEqual(slotA.BaseSha256, slotB.BaseSha256);
+        string runtimeSha256 = Sha256OfFile(package.Contract.Artifacts["runtime"].FullPath);
 
         foreach (SlotFixture slot in new[] { slotA, slotB })
         {
@@ -266,6 +268,7 @@ public sealed class EdlRawBootBuilderTests
                 // Exact unpacked Image-01/02-DiskLinux byte representation.
                 string unpacked = Path.Combine(result.DirectoryPath, "unpacked");
                 Assert.True(Directory.Exists(unpacked));
+                Assert.Equal(runtimeSha256, Sha256OfFile(Path.Combine(unpacked, "Shim.bin")));
                 byte[] image01 = DiskLinuxEntry.Encode(package.Contract.BootRecipe.BootUuid, package.Contract.BootRecipe.RootUuid, false);
                 byte[] image02 = DiskLinuxEntry.Encode(package.Contract.BootRecipe.BootUuid, package.Contract.BootRecipe.RootUuid, true);
                 Assert.Equal(image01, File.ReadAllBytes(Path.Combine(unpacked, "Image-01-DiskLinux")));

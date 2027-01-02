@@ -31,7 +31,7 @@
   "Static.BootCompatTb322Fc": "Lenovo Legion Y700 Gen 4 (TB322FC): some firmware can boot without unlocking; read the current firmware first, then check the applicable conditions.",
   "Static.BootCompatTb323Fu": "Lenovo Legion Y700 Gen 5 (TB323FU): the write flow has not been verified. Do not use the gen-4 loader or restore plan.",
   "Static.BootCompatTb710Fu": "Lenovo Xiaoxin Pad Pro GT (TB710FU): only identification, its 9008 tools and the read-only global backup are open; install, maintenance, uninstall and restore writes are not open yet.",
-  "Static.BootCompatTb324Zc": "Y700 Wuji (TB324ZC) uses kShimC and ARMADA_BOOT for internal installation. The current launcher offers Linux only on slot B with an unlocked bootloader. Offline upgrades are unavailable.",
+  "Static.BootCompatTb324Zc": "Y700 Wuji (TB324ZC) installs kShimC in both slots. With an unlocked bootloader, either slot can start Linux from ARMADA_BOOT. Offline upgrades are unavailable.",
   "Static.BootCompatTitle": "Boot compatibility",
   "Static.BootPending": "Unconfirmed",
   "Static.BrandSubtitle": "SteamOS-like Linux for ARM tablets · Steam Gaming Mode, KDE Plasma and kShimC multi-boot",
